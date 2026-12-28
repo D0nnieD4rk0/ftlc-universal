@@ -330,8 +330,7 @@ static bool wasm_feature_option(StringView a) {
 #include "arch/x64/isa.h"
 
 static u64 target_attr_isa_x64(StringView spec) {
-    IsaState s;
-    s.base = Ftl::target_isa_bits;
+    IsaState s{Ftl::target_isa_bits};
     for (StringView t : Ftl::split(spec, ',')) {
         while (!t.empty() && t.front() == ' ') t.remove_prefix(1);
         while (!t.empty() && t.back() == ' ') t.remove_suffix(1);
@@ -521,7 +520,7 @@ constexpr Pair<const char*, const char*> help_topics[] = {
 
 String target_topic() {
     String t = Ftl::per_arch<String>(
-        "-march=<cpu>\tthe CPU to compile for (default: haswell;\n"
+        String("-march=<cpu>\tthe CPU to compile for (default: ") + (isa_default_native ? "native" : "haswell") + ";\n"
         "\tnative: this machine)\n"
         "-m<ext>, -mno-<ext>\tturn one x86 extension on or off (any -mavx512\n"
         "\toption turns on F, BW, DQ and VL)\n"
@@ -3588,6 +3587,10 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
     for (const Ftl::Plugin::Plugin* p : Ftl::Plugin::all()) h.field(p->name);
     Ftl::Hasher p;
     p.field("ftlc function code pack 1").field(id).field(Ftl::target_name()).field(cwd);
+    if constexpr (isa_default_native) {
+        u64 isa = isa_native();
+        h.add_u64(isa), p.add_u64(isa);
+    }
     for (int i = 1; i < argc; ++i) {
         StringView a(argv[i]);
         if (a.starts_with("--cache")) continue;
@@ -3599,7 +3602,10 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
         h.field(a);
         if (a == "-o" && i + 1 < argc) h.field(argv[++i]);
         else if (!a.starts_with("-o") && !a.starts_with(link_want_flag)) p.field(a);
-        if (a.starts_with("-m") && a.ends_with("=native")) h.add_u64(isa_native()), p.add_u64(isa_native());
+        if (!isa_default_native && a.starts_with("-m") && a.ends_with("=native")) {
+            u64 isa = isa_native();
+            h.add_u64(isa), p.add_u64(isa);
+        }
     }
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();

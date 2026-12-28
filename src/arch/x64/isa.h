@@ -101,6 +101,11 @@ const IsaExtra isa_extras[] = {
 };
 static_assert(sizeof isa_extras / sizeof isa_extras[0] <= 64, "IsaState::extra: one bit per extra extension");
 constexpr u64 isa_default = isa_haswell;
+#if defined(FTLC_DEFAULT_NATIVE) && defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX) && defined(__x86_64__)
+constexpr bool isa_default_native = true;
+#else
+constexpr bool isa_default_native = false;
+#endif
 
 const IsaFlag* isa_find_flag(StringView ext) {
     for (const IsaFlag& f : isa_flags)
@@ -108,7 +113,7 @@ const IsaFlag* isa_find_flag(StringView ext) {
     return nullptr;
 }
 
-u64 isa_native() {
+u64 isa_detect_native() {
 #if defined(__x86_64__)
     auto cpuid = [](u32 leaf, u32 sub, u32* r) {
         __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(sub));
@@ -116,7 +121,10 @@ u64 isa_native() {
     u32 l0[4], l1[4], l7[4] = {}, l71[4] = {}, ld1[4] = {}, e0[4], e1[4] = {}, e8[4] = {};
     cpuid(0, 0, l0);
     cpuid(1, 0, l1);
-    if (l0[0] >= 7) cpuid(7, 0, l7), cpuid(7, 1, l71);
+    if (l0[0] >= 7) {
+        cpuid(7, 0, l7);
+        if (l7[0] >= 1) cpuid(7, 1, l71);
+    }
     if (l0[0] >= 13) cpuid(13, 1, ld1);
     cpuid(0x80000000u, 0, e0);
     if (e0[0] >= 0x80000001u) cpuid(0x80000001u, 0, e1);
@@ -140,8 +148,16 @@ u64 isa_native() {
 #endif
 }
 
+u64 isa_native() {
+    if constexpr (isa_default_native) {
+        static const u64 isa = isa_detect_native();
+        return isa;
+    }
+    return isa_detect_native();
+}
+
 struct IsaState {
-    u64 base = isa_default, on = 0, off = 0;
+    u64 base = isa_default_native ? isa_native() : isa_default, on = 0, off = 0;
     u64 bits() const { return (base & ~off) | on; }
     void enable(u64 s) { on |= s, off &= ~s; }
     void disable(u64 u) { off |= u, on &= ~u; }
