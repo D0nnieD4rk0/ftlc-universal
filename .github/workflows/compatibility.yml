@@ -1,13 +1,14 @@
 name: Linux x64 compatibility
 on:
   push:
-    branches: [compat-linux-x64]
+    branches: [master]
+    paths-ignore: [readme.md]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/compat-linux-x64'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
