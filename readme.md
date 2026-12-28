@@ -1,8 +1,12 @@
-# FTLC
+# FTLC Universal
 
 FTLC is a fast C23 and C++23 compiler with its own runtime and library.
 
-- Tested against GCC and Clang on tens of millions of programs and real-world projects.
+This fork extends hardware compatibility to older x86-64 processors, including those without AVX2 and BMI2.
+The compiler automatically targets the capabilities of the host CPU, allowing modern hardware to retain its
+advantages without leaving older hardware behind.
+
+- Tested against GCC and Clang on tens of millions of programs and real-world projects by the upstream developers.
 - Zero dependencies; static executables for x86-64 Linux (best support), arm64 Linux, macOS,
   Windows and WebAssembly (WASI).
 - Optimizes by default and compiles on all cores, direct to machine code.
@@ -12,21 +16,32 @@ FTLC is a fast C23 and C++23 compiler with its own runtime and library.
 
 ## Install
 
+Download the latest build from [Releases](https://github.com/D0nnieD4rk0/ftlc-universal/releases/latest).
+
 ```sh
-curl -fsSL https://ftlc.sh | bash
+tar -xzf ftlc-universal-linux-x64.tar.gz
+mkdir -p ~/.local/bin
+install -m 755 ftlc ~/.local/bin/ftlc
 ```
 
-This release has binaries for x86-64 (2013+) Linux and, experimental, arm64 Linux, macOS on Apple silicon and x86-64 Windows. On other machines, [build from source](docs/build.md).
+Prebuilt compatibility binaries are currently available for x86-64 Linux. Tested on Intel Ivy Bridge.
+
+Explicit architecture selection through `-march` remains supported.
+
+For other platforms, see the [upstream project](https://github.com/rysana-os/ftlc) or [build from source](docs/build.md).
 
 ## More
 
 - Docs: [start here](docs/start-here.md)
+- Upstream: [rysana-os/ftlc](https://github.com/rysana-os/ftlc)
 - News: [rysana.com/ftlc/news](https://rysana.com/ftlc/news)
-- Issues: [rysana.com/ftlc/issues](https://rysana.com/ftlc/issues)
 
 ## License
 
 MIT, with a runtime exception: programs you compile with FTLC are yours. A few math routines are from LLVM and
 Arm, under Apache 2.0 with LLVM exceptions ([LICENSE](LICENSE)).
 
-FTLC and its logo are trademarks of Rysana, Inc.; please give a modified version a different name.
+FTLC and its logo are trademarks of Rysana, Inc.
+
+FTLC Universal is an independent, unofficial fork. It is not affiliated with or endorsed by Rysana, Inc.
+All credit for the original compiler goes to its upstream developers.
