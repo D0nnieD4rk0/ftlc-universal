@@ -506,10 +506,10 @@ struct Function {
     bool never_entered = false;
     bool weak_inline : 1 = false;
     bool no_popcnt : 1 = false;
-    bool exc_entry_clear = false;
-    bool keeps_exc_flag = false;
-    bool exc_always = false;
-    bool loops = false;
+    bool exc_entry_clear : 1 = false;
+    bool keeps_exc_flag : 1 = false;
+    bool exc_always : 1 = false;
+    bool loops : 1 = false;
     i8 dispatch_arg = -1;
     bool constant_p = false;
     bool naked_asm = false;
@@ -518,6 +518,7 @@ struct Function {
     bool cross_valid = false;
     bool float_selects = true;
     bool reg_ret = false;
+    i32 address_arg = -1;
     ThinVec<Inst*> cross_users;
     struct RetPiece {
         u8 offset;
@@ -817,6 +818,7 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+    bool imported = false;
     struct Reloc {
         u32 offset;
         i32 string_index;
@@ -870,6 +872,7 @@ struct Module {
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
     i64 fn_ids = 0;
+    Vec<Function*> fn_entries;
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

@@ -5241,8 +5241,15 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (dbg_) [[unlikely]] cfi(dw_rsp, 8, 0);
     }
     static inline const ThinVec<Function*> no_table_;
+    bool narrow_import(const Inst* c) const {
+        return raw_function_pointers() && c->callee && c->callee->undefined && (c->mem == Ty::I8 || c->mem == Ty::I16);
+    }
+    static bool wide_native_call(const Function* f) {
+        return native_object && f && f->is_runtime && f->name == "__ftl_fnptr_raw_wide";
+    }
     bool tail_call(const Inst* c) const {
-        if (!opt_ || c->op != Op::Call || !c->callee || has_stack_args(c)) return false;
+        if (!opt_ || c->op != Op::Call || !c->callee || c->callee->address_arg >= 0 || wide_native_call(c->callee)
+            || has_stack_args(c) || narrow_import(c)) return false;
         const Vec<Inst*>& in = c->block->insts;
         usize n = in.size();
         const Inst* hi = n >= 3 && in[n - 2]->op == Op::CallHi && in[n - 2]->ops[0] == c ? in[n - 2] : nullptr;
@@ -7086,15 +7093,16 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
 
     void dispatch(int call_or_jmp, Reg id, Function* callee) {
+        u8 scale = native_object ? 1 : 8;
         if (!pie_) {
-            a_.rm({0xFF}, call_or_jmp, Mem{NoReg, id, 8, 0}, false);
+            a_.rm({0xFF}, call_or_jmp, Mem{NoReg, id, scale, 0}, false);
             return out_.calls.push_back({a_.last_abs_disp, callee, true});
         }
         a_.rip_rel = true;
         a_.lea(R11, Mem{NoReg, NoReg, 1, 0});
         a_.rip_rel = false;
         out_.calls.push_back({a_.last_abs_disp, callee, true});
-        a_.alu_rm(Alu::Add, R11, Mem{R11, id, 8, 0}, true);
+        a_.alu_rm(Alu::Add, R11, Mem{R11, id, scale, 0}, true);
         a_.rr({0xFF}, call_or_jmp, R11, false);
     }
 
@@ -7874,10 +7882,19 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
             case Op::Call: {
                 const ThinVec<Function*>& table = i->callee ? i->callee->fnptr_table : no_table_;
-                bool bound = !table.empty() && !i->callee->fnptr_unchecked;
+                bool bound = !table.empty() && (native_object || !i->callee->fnptr_unchecked);
                 Reg id = NoReg;
                 for (int gi = 0, fi = 0, k = 0; !table.empty() && k <= i->callee->dispatch_arg; ++k)
                     id = next_arg_reg(sse_arg(i->ops[k]->ty), gi, fi);
+                const i32 table_end = i32(fn_pointer(i64(table.size())) - fn_pointer(0));
+                auto table_index = [&] {
+                    if (!native_object) return id;
+                    a_.lea(R10, Mem{id, NoReg, 1, -i32(native_fns)});
+                    a_.mov_r_i32(R11, table_end);
+                    a_.test_ri(R10, 7);
+                    a_.cmov(CNE, R10, R11, true);
+                    return R10;
+                };
                 if (tail_call(i)) {
                     Vec<Move> moves;
                     int gi = 0, fi = 0;
@@ -7887,11 +7904,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     leave_avx();
                     if (framed_) leave_frame();
                     if (!table.empty()) {
+                        Reg index = table_index();
                         if (bound) {
-                            a_.alu_ri(Alu::Cmp, id, i32(table.size()), true);
+                            a_.alu_ri(Alu::Cmp, index, table_end, true);
                             out_.calls.push_back({a_.jcc(CAE), table[0]});
                         }
-                        dispatch(4, id, i->callee);
+                        dispatch(4, index, i->callee);
                         if (dbg_) [[unlikely]] cfi_frame(framed_);
                         return;
                     }
@@ -7932,19 +7950,32 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 release_tmps();
                 leave_avx();
                 if (!table.empty()) {
+                    Reg index = table_index();
                     if (bound) {
-                        a_.alu_ri(Alu::Cmp, id, i32(table.size()), true);
+                        a_.alu_ri(Alu::Cmp, index, table_end, true);
                         a_.byte(0x72), a_.byte(7);
                         out_.calls.push_back({a_.call(), table[0]});
                         a_.byte(0xEB), a_.byte(0);
                     }
                     usize from = a_.here();
-                    dispatch(2, id, i->callee);
+                    dispatch(2, index, i->callee);
                     if (bound) a_.code[from - 1] = u8(a_.here() - from);
+                } else if (i->callee && i->callee->address_arg >= 0) {
+                    if (usize(i->callee->address_arg) >= stack_args.size()) fatal("missing native call address on the stack");
+                    a_.rm({0xFF}, 2, Mem{RSP, NoReg, 1, 8 * i->callee->address_arg}, false);
                 } else {
+                    if (wide_native_call(i->callee)) {
+                        if (stack_args.empty() || stack_args.size() > 10) fatal("invalid native wide call arguments");
+                        a_.mov_r_i32(R10, i32(stack_args.size()) - 1);
+                    }
                     out_.calls.push_back({a_.call(), i->callee});
                 }
                 if (stack_bytes) a_.alu_ri(Alu::Add, RSP, stack_bytes, true);
+                // SysV leaves the high bits of narrow results unspecified.
+                if (narrow_import(i)) {
+                    if (i->mem == Ty::I8) i->mem_signed ? a_.movsx8(RAX, RAX) : a_.movzx8(RAX, RAX);
+                    else i->mem_signed ? a_.movsx16(RAX, RAX) : a_.movzx16(RAX, RAX);
+                }
                 load_pinned_masks();
                 if (i->ty != Ty::None) finish(i, sse_arg(i->ty) ? XMM0 : RAX);
                 restore_after_call(i);
@@ -8359,6 +8390,48 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
                 }
                 return;
             }
+    if (native_object && f->is_runtime && (f->name == "__ftl_fnptr_raw" || f->name == "__ftl_fnptr_raw_wide")) {
+        Asm& a = out.a;
+        bool wide = f->name == "__ftl_fnptr_raw_wide";
+        a.alu_ri(Alu::Cmp, RDI, i32(native_fns_end), true);
+        usize bad = a.jcc(CL);
+        if (wide) {
+            a.push(RBP);
+            a.mov_rr(RBP, RSP, true);
+            a.test_ri(R10, 1);
+            usize even = a.jcc(CE);
+            a.alu_ri(Alu::Sub, RSP, 8, true);
+            a.patch32(even, u32(a.pos() - (even + 4)));
+            a.test_rr(R10, R10, false);
+            usize empty = a.jcc(CE);
+            usize loop = a.pos();
+            a.push_m(Mem{RBP, R10, 8, 16});
+            a.alu_ri(Alu::Sub, R10, 1, false);
+            usize more = a.jcc(CNE);
+            a.patch32(more, u32(i64(loop) - i64(more + 4)));
+            a.patch32(empty, u32(a.pos() - (empty + 4)));
+        }
+        a.mov_rr(R11, RDI, true);
+        a.mov_rr(RDI, RSI, true);
+        a.mov_rr(RSI, RDX, true);
+        a.mov_rr(RDX, RCX, true);
+        a.mov_rr(RCX, R8, true);
+        a.mov_rr(R8, R9, true);
+        if (wide) {
+            a.mov_rm(R9, Mem{RBP, NoReg, 1, 16}, true);
+            a.rr({0xFF}, 2, R11, false);
+            a.mov_rr(RSP, RBP, true);
+            a.pop(RBP);
+            a.ret();
+        } else {
+            a.rr({0xFF}, 4, R11, false);
+        }
+        a.patch32(bad, u32(a.pos() - (bad + 4)));
+        Function* fail = find_function(m, "__ftl_dl_bad_call");
+        if (!fail) fatal("missing native function pointer diagnostic");
+        out.calls.push_back({a.jmp(), fail});
+        return;
+    }
     if (f->is_runtime && f->name == "__ftl_fnptr_raw") {
         for (u8 b : {0x48, 0x81, 0xFF, 0x00, 0x00, 0x01, 0x00, 0x72, 0x15, 0x49, 0x89, 0xFB, 0x48,
                      0x89, 0xF7, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCA, 0x4C, 0x89, 0xC1, 0x4D, 0x89,
@@ -8370,7 +8443,16 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
         out.a.byte(0xFF), out.a.byte(0xE2);
         return;
     }
-    if (f->is_runtime && !target_os_windows && (f->name == "__ftl_clone" || f->name == "__ftl_spawn_clone")) {
+    if (native_object && f->is_runtime && f->name == "__ftl_host_entry") {
+        // pthread_create needs a real code address, independent of FTLC function IDs.
+        Function* worker = find_function(m, "__ftl_thread_main");
+        if (!worker) fatal("missing native thread entry");
+        out.a.mov_r_i32(RAX, 0);
+        out.asm_calls.push_back({u32(out.a.pos() - 4), RelocKind::FuncAbs32, false, -1, 0, worker});
+        return out.a.ret();
+    }
+    if (f->is_runtime && !target_os_windows
+        && ((!native_object && f->name == "__ftl_clone") || f->name == "__ftl_spawn_clone")) {
         const char* child = f->name == "__ftl_clone" ? "__ftl_thread_main" : "__ftl_spawn_child";
         for (u8 b : {0x49, 0x89, 0xCA, 0xB8, 0x38, 0, 0, 0, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x75, 0x0C, 0x31, 0xED,
                      0x4C, 0x89, 0xCF})
@@ -8615,6 +8697,19 @@ static void emit_relocate(Image& img) {
 
 static void emit_start(Image& img, const Module& m, bool stack_protector) {
     Function* exit_fn = find_function(m, "__ftl_exit");
+    if (native_object) {
+        // The system CRT calls main(argc, argv, envp) with libc TLS already set up.
+        img.a.push(RBP);
+        for (usize g = 0; g < m.globals.size(); ++g)
+            if (!m.globals[g].imported && (m.globals[g].name == "environ" || m.globals[g].name == "__ftl_envp")) {
+                img.a.mov_mr(Mem{NoReg, NoReg, 1, 0}, RDX, 8);
+                img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false});
+            }
+        img.add_call(img.a.call(), m.main);
+        img.a.mov_rr(RDI, RAX, false);
+        img.add_call(img.a.call(), exit_fn);
+        return img.a.ud2();
+    }
     if constexpr (target_os_windows) {
         for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3, 0xBF})
             img.a.byte(b);
@@ -8784,7 +8879,7 @@ void key_global(KeyWords& h, const Module& m, i64 g, bool bytes, const CodeRefs*
     h.field(dot + 1 < x.name.size() && dot && dot != StringView::npos && x.name[dot] == '.' ? StringView(x.name).substr(0, dot) : StringView(x.name));
     if (bytes) key_bytes(h, x.data);
     key_u64(h, u64(x.size) | u64(x.align) << 32);
-    key_u64(h, u64(x.zero) | u64(x.tls) << 1);
+    key_u64(h, u64(x.zero) | u64(x.tls) << 1 | u64(x.imported) << 2);
     if (bytes) {
         key_u64(h, x.relocs.size());
         for (const Global::Reloc& r : x.relocs) {
@@ -8806,6 +8901,7 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
     static thread_local KeyWords h;
     h.w.clear();
     h.field("ftlc function code 5").field(salt);
+    if (native_object) h.field("native object");
     key_u64(h, (o.isa & (Avx | Bmi | Bmi2 | Lzcnt)) | prefetchw_bit(m, f));
     key_u64(h, u64(o.optimize) | u64(o.stack_protector) << 5 | u64(o.frame_pointer) << 9 | u64(o.pie) << 10);
     key_u64(h, u64(m.avx2) | u64(m.zmm) << 1 | u64(m.popcnt) << 2 | u64(m.fma) << 3 | u64(m.avx512) << 4
@@ -8854,6 +8950,10 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
                                        | u64(c.fnptr_table.size()) << 18
                                        | u64(c.fnptr_unchecked) << 63);
                         if constexpr (exact) key_u64(h, u64(u8(c.dispatch_arg)));
+                        if (native_object) {
+                            key_u64(h, u64(u32(c.address_arg)) | u64(c.undefined) << 32);
+                            if (!c.fnptr_table.empty() && !exact) key_u64(h, u64(u8(c.dispatch_arg)));
+                        }
                     }
                 }
             } else if (!portable

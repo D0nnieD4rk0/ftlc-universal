@@ -1894,6 +1894,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    Func* call_by_address(Func* d, Type* ret);
+    bool inactive_inline_target(Func* f) const;
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -3366,6 +3368,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     );
     Vec<Stmt*> fn_try_prefix_;
     void finish_exceptions();
+    void native_exceptions();
     String exc_type_name(Type* t);
     Expr* throw_to_terminate(Expr* e, SrcLoc loc);
     void exc_current_body();
@@ -3428,6 +3431,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         bool built_raw = false;
         bool user_call = false;
         u8 null_arm_mode = 0;
+        Func* by_address = nullptr;
     };
     struct FpCand {
         Func* f;
@@ -3437,10 +3441,11 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<FpCand> fp_cands_;
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
+    UnorderedMap<Func*, Func*> inline_addr_owner_;
     Vec<Func*> func_by_id_;
-    static constexpr i64 first_func_id = 16;
+    static constexpr i64 first_func_id = first_fn;
     Func* func_of_id(i64 id) const {
-        u64 k = u64(id - first_func_id);
+        u64 k = u64(fn_number(id) - first_func_id);
         return k < func_by_id_.size() ? func_by_id_[k] : nullptr;
     }
     usize fid_unit_start_ = 0;

@@ -799,6 +799,9 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<Func*> fn_by_id;
+    UnorderedSet<const Func*> by_address;
+    Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
 
     Var* exc_active = nullptr;
     Var* exc_parked = nullptr;

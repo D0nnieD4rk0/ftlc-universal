@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -16,6 +16,8 @@ jobs:
         shell: bash
     env:
       FTLC_NOCACHE: '1'
+      BINARY_NAME: ${{ github.ref == 'refs/heads/dev' && 'ftlc-dev' || 'ftlc' }}
+      ARTIFACT_NAME: ${{ github.ref == 'refs/heads/dev' && 'ftlc-dev-linux-x64' || 'ftlc-linux-x64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -110,19 +112,38 @@ jobs:
             "${qemu[@]}" build/stage2 -std=c++23 -O3 "${flags[@]}" build/smoke.cpp -o "build/smoke-cpp-$mode"
             "${qemu[@]}" "build/smoke-cpp-$mode"
           done
+      - name: Test native object interop under Ivy Bridge
+        if: github.ref == 'refs/heads/dev'
+        timeout-minutes: 5
+        run: |
+          export FTLC_JOBS=1
+          qemu=(qemu-x86_64 -cpu IvyBridge,-rdrand,-aes -L /)
+          fixtures=tests/native_object
+          for opt in O0 O3; do
+            echo "Testing native object interop at -$opt"
+            out="build/native-object/$opt"
+            mkdir -p "$out"
+            cc -std=c17 -march=x86-64 "-$opt" -pthread -c "$fixtures/interop_archive.c" -o "$out/interop_archive.o"
+            ar rcs "$out/libinterop_archive.a" "$out/interop_archive.o"
+            cc -std=c17 -march=x86-64 "-$opt" -fPIC -shared "$fixtures/interop_shared.c" -o "$out/libinterop_shared.so"
+            "${qemu[@]}" build/stage2 --native-object -std=c++26 -march=x86-64 "-$opt" "$fixtures/interop.cpp" -o "$out/interop.o"
+            cc -no-pie -pthread -o "$out/interop" "$out/interop.o" "$out/libinterop_archive.a" \
+              -L"$out" -Wl,-rpath,'$ORIGIN' -linterop_shared
+            "${qemu[@]}" "$out/interop"
+          done
       - name: Package compiler and licenses
         run: |
           mkdir -p build/package dist
-          install -m 755 build/stage2 build/package/ftlc
+          install -m 755 build/stage2 "build/package/$BINARY_NAME"
           cp LICENSE docs/apache-2.0.txt build/package/
-          tar -C build/package -czf dist/ftlc-linux-x64.tar.gz ftlc LICENSE apache-2.0.txt
+          tar -C build/package -czf "dist/$ARTIFACT_NAME.tar.gz" "$BINARY_NAME" LICENSE apache-2.0.txt
           cd dist
-          sha256sum ftlc-linux-x64.tar.gz > ftlc-linux-x64.tar.gz.sha256
+          sha256sum "$ARTIFACT_NAME.tar.gz" > "$ARTIFACT_NAME.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ftlc-linux-x64
+          name: ${{ env.ARTIFACT_NAME }}
           path: |
-            dist/ftlc-linux-x64.tar.gz
-            dist/ftlc-linux-x64.tar.gz.sha256
+            dist/${{ env.ARTIFACT_NAME }}.tar.gz
+            dist/${{ env.ARTIFACT_NAME }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0

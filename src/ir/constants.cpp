@@ -361,7 +361,7 @@ static bool fold_unwritten_load(const Module& m, Function& f, Block* b, usize& k
                 reloc = &r;
     if (reloc) {
         bool to_global = reloc->global_index >= 0 && usize(reloc->global_index) < n
-            && !m.globals[reloc->global_index].tls;
+            && !m.globals[reloc->global_index].tls && !m.globals[reloc->global_index].imported;
         bool to_string = reloc->global_index < 0 && reloc->string_index >= 0
             && usize(reloc->string_index) < m.strings.size();
         if (reloc->offset != u64(off) || w != target_ptr_size || i->ty != ptr_ty
@@ -499,7 +499,9 @@ void fold_unwritten_globals(Module& m) {
     }
     for (usize g = 0; g < n; ++g) {
         const auto& name = m.globals[g].name;
-        if (name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info") written[g] = taken[g] = 1;
+        if (m.globals[g].imported || name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info"
+            || name == "__ftl_native_fns")
+            written[g] = taken[g] = 1;
         if (m.globals[g].readonly) written[g] = 0;
         if (m.globals[g].tls) taken[g] = 1;
     }

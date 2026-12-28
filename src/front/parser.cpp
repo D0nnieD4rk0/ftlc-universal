@@ -94,6 +94,11 @@ Program Parser::run() {
             prog_.globals.erase(it), prog_.globals.push_back(g);
     if (diag_errors()) diag_finish();
     prog_.roots.push_back(rt(HookId::rt_exit));
+    Func* native_start = nullptr;
+    if (native_object) {
+        prog_.roots.push_back(native_start = rt("__ftl_native_start"));
+        prog_.roots.push_back(prog_.native_no_fn = rt("__ftl_native_no_fn"));
+    }
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
         prog_.roots.push_back(rt(target_start_hook));
     if (profiling)
@@ -131,6 +136,7 @@ Program Parser::run() {
             use(prog_.uncaught);
             drain_lazy();
         }
+        if (native_object) native_exceptions();
         finish_exceptions();
     }
     exc_current_body();
@@ -245,6 +251,10 @@ Program Parser::run() {
     }
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (native_start && prog_.main) {
+        SrcLoc loc = prog_.main->loc;
+        prog_.main->body = block_of({expr_stmt(call(native_start, {}, loc), loc), prog_.main->body}, loc);
+    }
     if (!prog_.main && !tu_main_lines_ && !parse_setup.main_optional) fatal("no definition of 'main'");
     if constexpr (target_has_host_names)
         if (!prog_.main && global_init_ && !global_init_->body->list().empty()) prog_.roots.push_back(global_init_);
@@ -255,6 +265,21 @@ Program Parser::run() {
     prog_.vec_grow[1] = hook(HookId::rt_vec_grow);
     if (view_on_) prog_.view = build_view();
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
+    if (native_object) {
+        if (fn_pointer(prog_.fn_ids + 1) > native_fns_end)
+            fatal("--native-object: the program takes the address of more than {} functions",
+                  fn_number(native_fns_end) - first_func_id);
+        for (Func* f : func_by_id_) {
+            Func* t = f;
+            while (t->link) t = t->link;
+            if ((t->cls && !t->is_static) || (t->runtime && !t->c_runtime) || t->dispatcher) continue;
+            bool c_name = t->extern_c || t->c_linkage == 1 || !(cxx() || unit_langs_);
+            if (t->body || (c_name && !t->runtime && !t->ty->variadic && !(t->attrs & FnAttr::Weak)
+                            && !inactive_inline_target(f)))
+                prog_.roots.push_back(t);
+        }
+        prog_.fn_by_id = std::move(func_by_id_);
+    }
     return std::move(prog_);
 }
 
@@ -1060,7 +1085,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "strub") fatal_unsupported(t[i].loc(), Unsupported::strub);
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
-                    if constexpr (target_has_host_names) host_name_attr(lx, i, a, host);
+                    if (target_has_host_names || native_object) host_name_attr(lx, i, a, host);
                     if (a == "init_priority" && i + 3 < t.size()
                         && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::IntLit && t[i + 3].kind == Tok::RParen) {
                         check_init_priority(t[i + 2]);
@@ -1379,7 +1404,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     } else {
                         fattrs |= fn_attr_bit(a);
                         if (is_noreturn_attr(a)) fattrs |= FnAttr::NoReturn;
-                        if constexpr (target_has_host_names)
+                        if (target_has_host_names || native_object)
                             if (!(w > from && t[w - 1].kind == Tok::RParen)) host_name_attr(lx, k, a, host);
                     }
                 }
