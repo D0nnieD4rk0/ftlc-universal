@@ -131,6 +131,21 @@ jobs:
               -L"$out" -Wl,-rpath,'$ORIGIN' -linterop_shared
             "${qemu[@]}" "$out/interop"
           done
+          out=build/native-object/tls
+          mkdir -p "$out"
+          cc -std=c11 -march=x86-64 -O2 -pthread -c "$fixtures/tls_host.c" -o "$out/host.o"
+          for opt in O0 O2 O3; do
+            for lang in c c++; do
+              std=c11
+              if [[ $lang == c++ ]]; then std=c++26; fi
+              name="$out/$lang-$opt"
+              echo "Testing host-thread TLS in $lang at -$opt"
+              "${qemu[@]}" build/stage2 --native-object -x "$lang" "-std=$std" -march=x86-64 "-$opt" \
+                "$fixtures/tls_foreign.c" -o "$name.o"
+              cc -no-pie -pthread "$name.o" "$out/host.o" -o "$name"
+              "${qemu[@]}" "$name"
+            done
+          done
       - name: Package compiler and licenses
         run: |
           mkdir -p build/package dist
