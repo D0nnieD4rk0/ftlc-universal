@@ -1,4 +1,7 @@
-# FTLC Universal
+# FTLC Universal — compatibility branch
+
+This branch keeps the original CPU compatibility changes without Universal’s native-object extensions.
+For the full compiler, see [FTLC Universal on master](https://github.com/D0nnieD4rk0/ftlc-universal).
 
 FTLC is a fast C23 and C++23 compiler with its own runtime and library.
 
@@ -16,12 +19,13 @@ advantages without leaving older hardware behind.
 
 ## Install
 
-Download the latest build from [Releases](https://github.com/D0nnieD4rk0/ftlc-universal/releases/latest).
+Download the [0.5.0 compatibility build](https://github.com/D0nnieD4rk0/ftlc-universal/releases/tag/ftlc-universal-0.5.0-1).
+This branch contains the 0.5.3 sources; the published compatibility binary is still 0.5.0.
 
 ```sh
 tar -xzf ftlc-universal-linux-x64.tar.gz
 mkdir -p ~/.local/bin
-install -m 755 ftlc ~/.local/bin/ftlc
+install -m 755 ftlc ~/.local/bin/ftlc-compat
 ```
 
 Prebuilt compatibility binaries are currently available for x86-64 Linux. Tested on Intel Ivy Bridge.
