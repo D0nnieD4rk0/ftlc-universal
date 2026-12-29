@@ -17,7 +17,7 @@ jobs:
     env:
       FTLC_NOCACHE: '1'
       BINARY_NAME: ${{ github.ref == 'refs/heads/dev' && 'ftlc-dev' || 'ftlc' }}
-      ARTIFACT_NAME: ${{ github.ref == 'refs/heads/dev' && 'ftlc-dev-linux-x64' || 'ftlc-linux-x64' }}
+      ARTIFACT_NAME: ${{ github.ref == 'refs/heads/dev' && 'ftlc-dev-linux-x64' || 'ftlc-universal-linux-x64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -113,7 +113,6 @@ jobs:
             "${qemu[@]}" "build/smoke-cpp-$mode"
           done
       - name: Test native object interop under Ivy Bridge
-        if: github.ref == 'refs/heads/dev'
         timeout-minutes: 5
         run: |
           export FTLC_JOBS=1
