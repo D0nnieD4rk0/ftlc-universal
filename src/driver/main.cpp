@@ -536,6 +536,9 @@ String target_topic() {
                "-Wl,--export=<name>\texport the function <name> from the module\n") +
             (Ftl::target_ptr_size == 8 ? "\tthe engine needs memory64, simd128 and (-O3) tail calls\n"
                                        : "\tthe engine needs simd128 and (-O3) tail calls\n"));
+    if (Ftl::target_is_x64 && Ftl::target_os_linux)
+        t += "--native-object\twrite a whole-program ELF object for cc -no-pie\n"
+             "-Wl,--export=<name>\texport a C-linkage function from a native object\n";
     t += "-fsanitize=undefined\tcheck for undefined behavior while the program\n"
          "\truns (gcc's checks and names)\n"
          "-ftrapv\tsigned overflow ends the program\n"
@@ -979,6 +982,10 @@ Options parse_args(int argc, char** argv) {
             for (usize at = 4, e, v; a[2] == 'l' && at < a.size(); at = e + 1) {
                 e = min(a.find(',', at), a.size()), v = at + 2;
                 StringView flag = StringView(a).substr(at, e - at);
+                if (Ftl::target_os_unix && flag.starts_with("--export=")) {
+                    if (flag.size() == 9) option_error("-Wl,--export= requires a function name");
+                    o.exports.emplace_back(flag.substr(9));
+                }
                 if (Ftl::target_can_pie && (flag == "-pie" || flag == "--pie" || flag == "-static-pie" || flag == "-pic-executable" || flag == "--pic-executable")) o.link.pie = true;
                 if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
                 if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
@@ -989,8 +996,8 @@ Options parse_args(int argc, char** argv) {
             }
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
-            } else if (a.contains(",--export=")) {
-                option_error("'%s' is a WebAssembly option: this ftlc does not write WebAssembly", a.c_str());
+            } else if (a[2] == 'a' && a.contains(",--export=")) {
+                option_error("use -Wl,--export=NAME, not -Wa,--export=NAME");
             } else if (a.contains(",stack-size=")) {
                 option_error("FTLC does not support '%s': the main thread's stack size comes from the "
                              "system (ulimit -s)", a.c_str());
@@ -1282,6 +1289,8 @@ Options parse_args(int argc, char** argv) {
         if (o.inputs.empty()) std::exit(0);
     }
     if (o.inputs.empty()) usage("no input files", nullptr, true);
+    if (Ftl::target_os_unix && !o.native_object && !o.exports.empty())
+        option_error("-Wl,--export=NAME requires --native-object or a WebAssembly target");
     if (o.native_object && o.link.pie) option_error("--native-object requires linking with cc -no-pie");
     if (o.native_object && (o.compile_only || o.assembly || o.preprocess || o.emit_ir || o.syntax_only || !o.output_set))
         option_error("--native-object requires -o app.o and a whole program");
@@ -3256,10 +3265,16 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
-    if constexpr (Ftl::target_has_host_names)
+    if (Ftl::target_has_host_names || opt.native_object)
         for (const String& name : opt.exports) {
+            if (opt.native_object && name == "main") continue;
             auto it = find_if(prog.funcs, [&](const Func* f) {
-                return f->body && !(f->attrs & Ftl::FnAttr::Internal) && interner().name(f->name) == name;
+                if (!f->body || (f->attrs & Ftl::FnAttr::Internal)) return false;
+                StringView n = interner().name(f->name);
+                if (!opt.native_object) return n == name;
+                if (f->runtime || (cxx && !f->extern_c && f->c_linkage != 1)) return false;
+                if (f->extern_c && n.contains("::")) n.remove_prefix(n.rfind("::") + 2);
+                return n == name;
             });
             if (it == prog.funcs.end()) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
             prog.host_names[*it][2] = interner().intern(name) + 1;
@@ -3446,7 +3461,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (cache_session) Ftl::output_copy = &exe_bytes;
     exe.write(opt.output.c_str());
     Ftl::output_copy = nullptr;
-    if (cache_session) cache_session->wrote('x', opt.output, std::move(exe_bytes));
+    if (cache_session) cache_session->wrote(opt.native_object ? 'f' : 'x', opt.output, std::move(exe_bytes));
     {
         Vec<String> outputs;
         if (opt.output != "/dev/null" || !opt.plugin_out.empty()) {
@@ -3584,7 +3599,7 @@ StringView uncached_variable() {
 
 bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache::Config& cfg, Ftl::Hash128& key,
                Ftl::Hash128& pack) {
-    if (opt.native_object || opt.emit_ir || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
+    if (opt.emit_ir || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
         || opt.time_json || opt.plugin_trace || !opt.facts.empty()
         || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty()
         || opt.fix != Ftl::FixMode::Off)

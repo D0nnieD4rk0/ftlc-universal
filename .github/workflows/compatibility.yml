@@ -146,6 +146,42 @@ jobs:
               "${qemu[@]}" "$name"
             done
           done
+          out=build/native-object/exports
+          mkdir -p "$out"
+          cc -std=c17 -march=x86-64 -O3 -c "$fixtures/exports_host.c" -o "$out/host.o"
+          "${qemu[@]}" build/stage2 --native-object -std=c++26 -march=x86-64 -O3 \
+            -Wl,--export=native_probe_export "$fixtures/exports.cpp" -o "$out/exports.o"
+          cc -no-pie -pthread "$out/exports.o" "$out/host.o" -o "$out/exports"
+          "${qemu[@]}" "$out/exports"
+
+          (
+            unset FTLC_NOCACHE
+            export FTLC_CACHE_DIR
+            FTLC_CACHE_DIR=$(mktemp -d build/native-object/cache.XXXXXX)
+            out=build/native-object/O3
+            compile=("${qemu[@]}" build/stage2 --native-object --cache -std=c++26 -march=x86-64 -O3 "$fixtures/interop.cpp")
+            "${compile[@]}" -o "$out/cached.o"
+            test ! -x "$out/cached.o"
+            mv "$out/cached.o" "$out/first.o"
+            "${compile[@]}" -o "$out/cached.o"
+            test ! -x "$out/cached.o"
+            cmp "$out/first.o" "$out/cached.o"
+            stats=$("${qemu[@]}" build/stage2 --cache=stats)
+            printf '%s\n' "$stats"
+            grep -Eq '^hits +[1-9][0-9]* of ' <<< "$stats"
+
+            FTLC_CACHE_VERIFY=1 "${compile[@]}" -o "$out/repacked.o" 2> "$out/repacked.log" || {
+              cat "$out/repacked.log" >&2
+              exit 1
+            }
+            cat "$out/repacked.log" >&2
+            grep -Eq '^function code cache: [1-9][0-9]* reused \(verified\)' "$out/repacked.log"
+            test ! -x "$out/repacked.o"
+            cmp "$out/first.o" "$out/repacked.o"
+            cc -no-pie -pthread "$out/repacked.o" "$out/libinterop_archive.a" \
+              -L"$out" -Wl,-rpath,'$ORIGIN' -linterop_shared -o "$out/repacked"
+            "${qemu[@]}" "$out/repacked"
+          )
       - name: Package compiler and licenses
         run: |
           mkdir -p build/package dist
