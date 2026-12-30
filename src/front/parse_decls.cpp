@@ -7764,7 +7764,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
         add_section(g, var_attrs_->section);
     if (ds.is_constinit) constinit_vars_.insert(g);
     if (!ds.is_extern || init || paren) g->undefined = g->weak_undef = false;
-    else if (fresh && !in_runtime()) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;
+    else if (fresh && (!in_runtime() || interner().name(name).starts_with("__ftl_libc_"))) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;
     else if (g->undefined && weak_definition()) g->undefined = false, g->weak_undef = true;
     if (weak_definition() || pragma_weak(name)) made_weak(g);
     if (tu_main_lines_ && ds.is_inline && cxx() && (!ds.is_extern || init || paren)) inline_var_defined_.insert(g);

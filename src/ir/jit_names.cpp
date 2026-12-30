@@ -247,6 +247,7 @@ struct JitNames {
     void import(const Func* src, Function* f, const HostSignature& s, bool by_address = false) {
         Function* h = arena().make<Function>();
         h->name = f->name, h->undefined = true;
+        h->native_variadic = f->native_variadic, f->native_variadic = false;
         f->undefined = false;
         if (!by_address) f->name = "__ftl_import." + f->name;
         f->attrs |= FnAttr::NoInline;

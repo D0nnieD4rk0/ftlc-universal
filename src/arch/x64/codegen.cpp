@@ -5250,7 +5250,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     bool tail_call(const Inst* c) const {
         if ((!opt_ && !o0_tail(c)) || c->op != Op::Call || !c->callee || c->callee->address_arg >= 0
-            || wide_native_call(c->callee) || has_stack_args(c) || narrow_import(c)) return false;
+            || c->callee->native_variadic || wide_native_call(c->callee) || has_stack_args(c) || narrow_import(c)) return false;
         const Vec<Inst*>& in = c->block->insts;
         usize n = in.size();
         const Inst* hi = n >= 3 && in[n - 2]->op == Op::CallHi && in[n - 2]->ops[0] == c ? in[n - 2] : nullptr;
@@ -7965,6 +7965,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 call_moves_ = std::move(moves);
                 release_tmps();
                 leave_avx();
+                if (i->callee && i->callee->native_variadic) a_.mov_r_i32(RAX, u32(fi));
                 if (!table.empty()) {
                     Reg index = table_index();
                     if (bound) {
@@ -8969,7 +8970,7 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
                                        | u64(c.fnptr_unchecked) << 63);
                         if constexpr (exact) key_u64(h, u64(u8(c.dispatch_arg)));
                         if (native_object) {
-                            key_u64(h, u64(u32(c.address_arg)) | u64(c.undefined) << 32);
+                            key_u64(h, u64(u32(c.address_arg)) | u64(c.undefined) << 32 | u64(c.native_variadic) << 33);
                             if (!c.fnptr_table.empty() && !exact) key_u64(h, u64(u8(c.dispatch_arg)));
                         }
                     }
@@ -9162,7 +9163,7 @@ static void key_callee_facts(KeyWords& h, const Function& c) {
     key_u64(h, u64(c.ret_bool) | u64(c.vec_alloc) << 1 | u64(c.calls_vec_alloc) << 2 | u64(c.user_body) << 3
                    | u64(c.undefined) << 4 | u64(c.tmpl_inst) << 5 | u64(c.naked_asm) << 6 | u64(c.fnptr_thunk) << 7
                    | u64(c.fnptr_unchecked) << 8 | u64(c.may_div) << 9 | u64(c.stack_vectors) << 10
-                   | u64(c.calls_setjmp) << 11 | u64(c.dispatch_targets) << 16 | u64(c.sret_size) << 32);
+                   | u64(c.calls_setjmp) << 11 | u64(c.native_variadic) << 12 | u64(c.dispatch_targets) << 16 | u64(c.sret_size) << 32);
     key_bytes(h, c.restrict_params);
     key_bytes(h, c.deref_params);
     key_bytes(h, c.params);

@@ -519,6 +519,18 @@ static bool same_register_classes(const Type* a, const Type* b) {
         || a->base->is_float() == b->base->is_float();
 }
 
+bool Parser::other_class_by_value(const Type* a, const Type* b) {
+    auto differ = [](Type* x, Type* y) {
+        if (x->kind == TypeKind::Ref && x->copy_in && y->kind == TypeKind::Ref && y->copy_in) x = x->base, y = y->base;
+        return x->is_struct() && y->is_struct() && x->size && x->size == y->size && !same_type(x, y)
+            && (x->align == y->align || max(x->align, y->align) <= 8);
+    };
+    if (a->params.size() != b->params.size()) return false;
+    for (usize i = 0; i < a->params.size(); ++i)
+        if (differ(a->params[i], b->params[i])) return true;
+    return differ(a->base, b->base);
+}
+
 static bool replaces_library(const Type* lib, const Type* own) {
     auto kind = [](const Type* t) { return t->is_float() ? 1 : t->is_integer() ? 2 : t->is_ptr() ? 3 : 4; };
     if (lib->params.size() != own->params.size()) return false;
@@ -725,7 +737,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                         return nf;
                     }
                 if (!cxx() && tu_main_lines_ && !in_runtime() && !ty->noproto && !f->ty->noproto
-                    && !ty->variadic && !f->ty->variadic && (f->link || f->ty->params.size() != ty->params.size())
+                    && !ty->variadic && !f->ty->variadic
+                    && (f->link || f->ty->params.size() != ty->params.size() || other_class_by_value(f->ty, ty))
                     && !tu_funcs_.contains(f) && same_register_classes(f->ty, ty)) {
                     Func* c = f;
                     while (c->link) c = c->link;

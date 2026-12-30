@@ -109,6 +109,7 @@ Program Parser::run() {
         for (const char* f : {"__ftl_ssp_init", "__stack_chk_fail"}) prog_.roots.push_back(rt(f));
     drain_lazy();
     define_decl_only_instances();
+    if (native_object) finish_host_calls(), drain_lazy();
     program_end_ = true;
     f64 fv;
     for (auto [init, g, loc, name, instance] : constexpr_dyn_)

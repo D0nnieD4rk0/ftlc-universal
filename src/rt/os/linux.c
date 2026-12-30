@@ -1611,6 +1611,20 @@ __attribute__((noreturn, noinline, cold)) void __ftl_native_no_fn(void) {
   __builtin_syscall(__FTL_NR_exit_group, 1);
   __builtin_unreachable();
 }
+extern FILE* __ftl_libc_stdin;
+extern FILE* __ftl_libc_stdout;
+extern FILE* __ftl_libc_stderr;
+FILE* __ftl_host_file(FILE* fp) {
+  if (!fp || (unsigned long)fp >= 0x10000) return fp;
+  if (fp == (FILE*)1) return __ftl_libc_stdin;
+  fflush(fp);
+  if (fp == (FILE*)2) return __ftl_libc_stdout;
+  if (fp == (FILE*)3) return __ftl_libc_stderr;
+  static const char msg[] = "ftlc: only stdin, stdout and stderr can be passed to a library as a FILE*\n";
+  __builtin_syscall(__FTL_NR_write, 2, (long)msg, sizeof msg - 1);
+  __builtin_syscall(__FTL_NR_exit_group, 1);
+  __builtin_unreachable();
+}
 volatile long __ftl_native_fns[2] = {1, 1};
 void __ftl_native_start(void) {
   long at = 0x10000, n = __ftl_native_fns[1], slots = __ftl_native_fns[0];

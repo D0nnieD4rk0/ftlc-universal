@@ -406,6 +406,7 @@ class Lowerer {
             mod.lazy_guards |= g->lazy_guard;
             if (g->undefined && importable(g)) {
                 gl.imported = true;
+                if (gl.name.starts_with("__ftl_libc_")) gl.name = gl.name.substr(StringView("__ftl_libc_").size());
                 gl.zero = gl.readonly = false;
                 gl.size = gl.align = u32(target_ptr_size);
                 gl.data.assign(gl.size, 0);
@@ -791,6 +792,7 @@ class Lowerer {
         if (f->va) irf->params.push_back(Ty::I64);
         irf->is_runtime = f->runtime;
         irf->c_runtime = f->c_runtime;
+        irf->native_variadic = f->native_variadic;
         irf->grows = f->runtime && f->name && (f->name == prog_.vec_grow[0] || f->name == prog_.vec_grow[1]);
         irf->vec_alloc = f->runtime && irf->name == "__ftl_vec_regrow_zeroed";
         irf->declared_inline = f->declared_inline;

@@ -532,6 +532,7 @@ struct Function {
     bool keeps_exc_flag : 1 = false;
     bool exc_always : 1 = false;
     bool loops : 1 = false;
+    bool native_variadic : 1 = false;
     i8 dispatch_arg = -1;
     bool constant_p = false;
     bool naked_asm = false;

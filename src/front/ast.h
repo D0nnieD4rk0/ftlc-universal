@@ -670,7 +670,7 @@ struct Func {
     u8 written_auto = 0;
     u8 default_cmp_fn = 0;
     u8 default_cmp_ok : 4 = 0, lib_nodiscard : 4 = 0;
-    bool address_used : 1 = false, fp_wide : 1 = false;
+    bool address_used : 1 = false, fp_wide : 1 = false, native_variadic : 1 = false;
     bool may_throw = false, exc_checks = false;
     bool runtime : 1 = false, user_def : 1 = false, c_runtime : 1 = false, hides_rt : 1 = false;
     bool referenced : 1 = false, extern_c : 1 = false, body_errors : 1 = false, own_entry : 1 = false;

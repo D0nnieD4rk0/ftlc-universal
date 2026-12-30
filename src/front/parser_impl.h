@@ -916,6 +916,16 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<Expr*> noproto_calls_;
     Vec<Func*> noproto_fns_;
     void finish_noproto_calls(bool last);
+    struct HostCall {
+        Expr* call;
+        Vec<Expr*> args;
+        bool variadic;
+    };
+    Vec<HostCall> host_calls_;
+    Vec<Func*> host_variadics_;
+    void note_host_call(Expr* call, const Vec<Expr*>& args);
+    void finish_host_calls();
+    static bool other_class_by_value(const Type* a, const Type* b);
     void link_alloc_ops();
     UnorderedSet<usize> lambda_lists_;
     bool naming_alias_ = false;

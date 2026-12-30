@@ -277,6 +277,7 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
                 }
         args[i] = i < ps.size() ? convert_arg(args[i], ps[i]) : promote_vararg(args[i]);
     }
+    if (native_object && !f->runtime && !in_runtime() && !unevaluated()) note_host_call(e, args);
     if (packs_varargs(f) && !unevaluated()) args = pack_varargs(std::move(args), ps.size(), loc);
     if (e->b && !temps_.empty()) {
         note_exc_first();
@@ -298,6 +299,60 @@ Expr* Parser::call(Func* f, Vec<Expr*> args, SrcLoc loc) {
     e->set_args(std::move(args));
     if (f->constexpr_kind == 3 && cxx()) return immediate_call(e);
     return e;
+}
+
+static bool stream_pointer(const Type* t) {
+    static const u32 stream = interner().intern("__ftl_FILE");
+    return t->is_ptr() && t->base->is_struct() && t->base->sd && t->base->sd->name == stream;
+}
+
+void Parser::note_host_call(Expr* call, const Vec<Expr*>& args) {
+    Func* f = call->fn;
+    if (f->cls || f->body) return;
+    bool variadic = f->ty->variadic;
+    if (!variadic && none_of(args, [](const Expr* a) { return stream_pointer(a->ty); })) return;
+    Vec<Expr*> own = args;
+    for (usize i = f->ty->params.size(); variadic && i < own.size(); ++i)
+        if (own[i]->ty->is_struct() && !is_sf(own[i]->ty) && !is_i128(own[i]->ty)) {
+            Type* t = ref(Types::unqual(own[i]->ty));
+            t->copy_in = true;
+            own[i] = convert_arg(own[i], t);
+            own[i]->ty = t;
+        }
+    host_calls_.push_back({call, std::move(own), variadic});
+}
+
+void Parser::finish_host_calls() {
+    for (usize k = 0; k < host_calls_.size(); ++k) {
+        auto [call, args, variadic] = std::move(host_calls_[k]);
+        Func* f = call->fn;
+        while (f->link) f = f->link;
+        if (f->body || f->runtime || f->lazy || (cxx() && !f->extern_c && f->c_linkage != 1)) continue;
+        if (variadic) {
+            ThinVec<Type*> ps;
+            for (usize i = 0; i < args.size(); ++i) ps.push_back(i < f->ty->params.size() ? f->ty->params[i] : args[i]->ty);
+            Type* t = func(f->ty->base, std::move(ps), false);
+            auto it = find_if(host_variadics_, [&](const Func* h) {
+                return h->name == f->name && same_signature(h->ty, t) && same_type(h->ty->base, t->base);
+            });
+            Func* h = it != host_variadics_.end() ? *it : nullptr;
+            if (!h) {
+                h = arena().make<Func>();
+                h->name = f->name, h->ty = t, h->loc = f->loc, h->hidden = f->hidden;
+                h->extern_c = f->extern_c, h->c_linkage = f->c_linkage, h->attrs = f->attrs;
+                h->native_variadic = true;
+                prog_.funcs.push_back(h), host_variadics_.push_back(h);
+            }
+            use(h);
+            call->fn = h;
+        } else {
+            args = call->args();
+        }
+        for (Expr*& a : args)
+            if (stream_pointer(a->ty)) a = cast(rt_call("__ftl_host_file", {a}, a->loc), a->ty);
+        call->set_args(std::move(args));
+    }
+    host_calls_.clear();
 }
 
 static bool never_escalates(const Func* f) {
