@@ -4,6 +4,10 @@
 FILE* stdin = (FILE*)1;
 FILE* stdout = (FILE*)2;
 FILE* stderr = (FILE*)3;
+extern FILE* __ftl_libc_stdin;
+extern FILE* __ftl_libc_stdout;
+extern FILE* __ftl_libc_stderr;
+int __ftl_libc_fflush(FILE*);
 void __ftl_x87_put_fmt(const char* ap, int width, int flags, int prec, int c);
 char* strerror(int e);
 static __thread int __ftl_fmt_direct;
@@ -600,6 +604,7 @@ int fflush(FILE* fp) {
   else __ftl_before_stderr();
   if (fp && fd != 1) errno = e;
   if ((__ftl_std_err & 2) && (!fp || fd == 1)) r = -1;
+  if (__builtin_ftl_native_object() && fd < 3 && fd && __ftl_libc_fflush(!fp ? fp : fd == 1 ? __ftl_libc_stdout : __ftl_libc_stderr)) r = -1;
   __ftl_std_err |= err;
   if (__ftl_mstream_hook) __ftl_mstream_hook(fp ? fd : -1, 0);
   return r ? -1 : 0;

@@ -1611,9 +1611,6 @@ __attribute__((noreturn, noinline, cold)) void __ftl_native_no_fn(void) {
   __builtin_syscall(__FTL_NR_exit_group, 1);
   __builtin_unreachable();
 }
-extern FILE* __ftl_libc_stdin;
-extern FILE* __ftl_libc_stdout;
-extern FILE* __ftl_libc_stderr;
 FILE* __ftl_host_file(FILE* fp) {
   if (!fp || (unsigned long)fp >= 0x10000) return fp;
   if (fp == (FILE*)1) return __ftl_libc_stdin;

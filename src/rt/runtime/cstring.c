@@ -273,8 +273,10 @@ void __ftl_set_ctype(int utf8) {
   __ftl_utf8_loc = utf8;
   if (utf8) __ftl_mbtext = 1;
 }
+char* __ftl_libc_setlocale(int, const char*);
 char* setlocale(int cat, const char* loc) {
   if (!loc) return (char*)(__ftl_utf8_loc ? "C.UTF-8" : "C");
+  if (__builtin_ftl_native_object() && !__ftl_libc_setlocale(cat, loc)) return 0;
   if (!*loc && __ftl_env_utf8()) loc = "C.UTF-8";
   if (!strcmp(loc, "C.UTF-8") || !strcmp(loc, "C.utf8")) {
     if (cat == 6 || cat == 0) __ftl_set_ctype(1);

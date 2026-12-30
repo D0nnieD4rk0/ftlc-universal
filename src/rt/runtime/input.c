@@ -580,9 +580,13 @@ int feof(FILE* fp) {
 }
 int feof_unlocked(FILE* fp) { return feof(fp); }
 extern int __ftl_std_err;
+int __ftl_libc_ferror(FILE*);
+void __ftl_libc_clearerr(FILE*);
+static FILE* __ftl_host_std(long fd) { return fd == 0 ? __ftl_libc_stdin : fd == 1 ? __ftl_libc_stdout : __ftl_libc_stderr; }
 int ferror(FILE* fp) {
   struct __ftl_stream* r = __ftl_rf_noflush(fp);
   long fd = (long)fp - 1;
+  if (__builtin_ftl_native_object() && fd >= 0 && fd < 3 && __ftl_libc_ferror(__ftl_host_std(fd))) return 1;
   return r ? r->err : fd >= 0 && fd < 3 ? __ftl_std_err >> fd & 1 : 0;
 }
 int ferror_unlocked(FILE* fp) { return ferror(fp); }
@@ -590,6 +594,7 @@ void clearerr(FILE* fp) {
   struct __ftl_stream* r = __ftl_rf_noflush(fp);
   long fd = (long)fp - 1;
   if (fd >= 0 && fd < 3) __ftl_std_err &= ~(1 << fd);
+  if (__builtin_ftl_native_object() && fd >= 0 && fd < 3) __ftl_libc_clearerr(__ftl_host_std(fd));
   if (r) r->eof = r->err = 0;
   else if ((long)fp == 1) __FTL_SIN_DO(if (__ftl_ipos >= __ftl_ilen) __ftl_ieof = 0)
 }
