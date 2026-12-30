@@ -237,7 +237,11 @@ unsigned long wcsnrtombs(char* d, const int** src, unsigned long in, unsigned lo
   if (d) *src = w;
   return k;
 }
-int wcwidth(int c) { return !c ? 0 : iswprint(c) ? 1 : -1; }
+int __ftl_libc_wcwidth(int c);
+int wcwidth(int c) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_wcwidth(c);
+  return !c ? 0 : iswprint(c) ? 1 : -1;
+}
 int wcswidth(const int* s, unsigned long n) {
   int k = 0;
   for (; n && *s; s++, n--) {
