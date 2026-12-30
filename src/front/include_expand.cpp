@@ -160,9 +160,26 @@ String file_id(const String& path, usize* size = nullptr, int at = -1, const cha
 }
 bool file_exists(const String& path) { return !file_id(path).empty(); }
 
-struct IncludeFiles {
+static constexpr const char* linux_native_include_dirs[] = {
+    "/usr/local/include", "/usr/include/x86_64-linux-gnu", "/usr/include"
+};
+
+struct IncludePath {
     Vec<String> dirs;
     usize quote_dirs = 0;
+    u32 builtin_from = ~0u;
+    u32 system_from = ~0u;
+    bool operator==(const IncludePath&) const = default;
+    static bool bundled(StringView name) {
+        if (name == "asm/unistd.h" || name == "linux/unistd.h") return false;
+        bool uapi = name.starts_with("linux/") || name.starts_with("asm/");
+        return Ftl::builtin_header(name, true, !uapi);
+    }
+    usize end(StringView name) const { return builtin_from < dirs.size() && bundled(name) ? builtin_from : dirs.size(); }
+};
+
+struct IncludeFiles {
+    IncludePath path;
     UnorderedMap<String, String> exists_cache{};
     UnorderedMap<String, String> canon_cache{};
     UnorderedMap<String, usize> sizes{};
@@ -179,6 +196,7 @@ struct IncludeFiles {
     } dir_fds{};
     int dir_fd(usize k) {
 #ifdef O_PATH
+        const auto& dirs = path.dirs;
         if (dir_fds.fd.size() < dirs.size()) dir_fds.fd.resize(dirs.size(), -1), dir_fds.of.resize(dirs.size());
         int& f = dir_fds.fd[k];
         if (dir_fds.of[k] != dirs[k]) {
@@ -198,7 +216,7 @@ struct IncludeFiles {
         usize slash = name.find('/');
         if (slash == StringView::npos) return false;
         String a(name.substr(0, slash));
-        auto [it, fresh] = subdirs.try_emplace(dirs[k] + "/" + a);
+        auto [it, fresh] = subdirs.try_emplace(path.dirs[k] + "/" + a);
         if (fresh) {
             struct stat st;
             int at = dir_fd(k);
@@ -207,18 +225,20 @@ struct IncludeFiles {
         }
         return !it->second;
     }
-    String resolve_include(StringView name, bool angle, const String& dir, int from = -1, int* at = nullptr) {
+    String resolve_include(StringView name, bool angle, const String& dir, int from = -1, int* at = nullptr,
+                           bool header = true) {
         String n(name);
         if (at) *at = -1;
         if (n.empty()) return "";
         if (n[0] == '/') return exists(n) ? n : "";
         if (!angle && from < 0)
-            if (String path = dir + n; exists(path)) return path;
-        bool skip = dirs.size() > 1 && !Ftl::Track::on();
-        for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
-            if (String path = dirs[k] + "/" + n; !(skip && absent(k, n)) && !id_of(path, k, n.c_str()).empty()) {
+            if (String local = dir + n; exists(local)) return local;
+        usize end = header ? path.end(name) : path.dirs.size();
+        bool skip = end > 1 && !Ftl::Track::on();
+        for (usize k = max(usize(max(from, 0)), angle ? path.quote_dirs : 0); k < end; ++k)
+            if (String found = path.dirs[k] + "/" + n; !(skip && absent(k, n)) && !id_of(found, k, n.c_str()).empty()) {
                 if (at) *at = int(k);
-                return path;
+                return found;
             }
         return "";
     }
@@ -233,8 +253,8 @@ struct IncludeFiles {
         if (name.empty() || name.find('/') != StringView::npos) return;
         chains.push_back(u32(probes.size()));
         if (!angle && from < 0) probes.push_back({dir + String(name), 0, String::npos});
-        for (usize k = max(usize(max(from, 0)), angle ? quote_dirs : 0); k < dirs.size(); ++k)
-            probes.push_back({dirs[k] + "/" + String(name), k, dirs[k].size() + 1});
+        for (usize k = max(usize(max(from, 0)), angle ? path.quote_dirs : 0), end = path.end(name); k < end; ++k)
+            probes.push_back({path.dirs[k] + "/" + String(name), k, path.dirs[k].size() + 1});
     }
     void prefetch(Vec<Probe>& probes, const Vec<u32>& chains) {
         StringSet claimed;
@@ -245,8 +265,8 @@ struct IncludeFiles {
             while (z < e && !exists_cache.contains(probes[z].path) && claimed.insert(probes[z].path).second) ++z;
             if (z > a) from.push_back(u32(a)), to.push_back(z);
         }
-        Vec<int> fds(dirs.size());
-        for (usize k = 0; k < dirs.size(); ++k) fds[k] = dir_fd(k);
+        Vec<int> fds(path.dirs.size());
+        for (usize k = 0; k < fds.size(); ++k) fds[k] = dir_fd(k);
         Ftl::parallel_for(Ftl::iota_order(from.size()), u64(claimed.size()) * 15 * Ftl::work_ns, [&](u32 c) {
             for (usize i = from[c]; i < to[c]; ++i) {
                 Probe& p = probes[i];
@@ -596,7 +616,6 @@ struct IncludePlan : Ftl::ProgramFiles {
     Vec<String> paths;
     Vec<int> found_in;
     Vec<u8> system;
-    usize system_from = ~usize{0};
     struct Computed {
         u32 file;
         bool next;
@@ -611,16 +630,22 @@ struct IncludePlan : Ftl::ProgramFiles {
     UnorderedMap<String, u32> ids, canon_ids;
     Vec<Unique<String>> late_owned;
     Vec<u32> head_lines;
-    Vec<Pair<Vec<String>, usize>> searches;
+    Vec<IncludePath> searches;
     Vec<u8> search_cxx;
     Vec<u32> search_of;
     u32 search_now = 0;
+    bool native_searches = false;
     IncludeFiles& search(u32 f) {
         if (searches.size() > 1 && search_of[f] != search_now)
-            search_now = search_of[f], std::tie(files->dirs, files->quote_dirs) = searches[search_now];
+            search_now = search_of[f], files->path = searches[search_now];
         return *files;
     }
     String key(const String& found, u32 s) const { return searches.size() > 1 ? found + '\n' + std::to_string(s) : found; }
+    String identity(const String& found, u32 s) {
+        String ident = files->identity(found);
+        if (native_searches) return key(ident, s);
+        return ident;
+    }
     Vec<usize> begin;
     Vec<u8> eol_added;
     UnorderedMap<u32, String> homes;
@@ -653,7 +678,7 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     static String find_in(void* self, u32 f, StringView name, bool angle) {
         auto* p = static_cast<IncludePlan*>(self);
-        return p->search(f).resolve_include(name, angle, p->dir(f));
+        return p->search(f).resolve_include(name, angle, p->dir(f), -1, nullptr, false);
     }
     Pair<u32, bool> file_of(const String& found, int dir_at, u32 s = 0, bool in_system = false) {
         auto [it, fresh] = ids.try_emplace(key(found, s), u32(paths.size()));
@@ -661,8 +686,8 @@ struct IncludePlan : Ftl::ProgramFiles {
             std::tie(it, fresh) = ids.try_emplace(key(found, s) + "\n" + std::to_string(dir_at), u32(paths.size()));
         if (fresh) {
             paths.push_back(found), found_in.push_back(dir_at), search_of.push_back(s);
-            system.push_back(in_system || (dir_at >= 0 && usize(dir_at) >= system_from));
-            auto [c, first] = canon_ids.try_emplace(files->identity(found), u32(id_file.size()));
+            system.push_back(in_system || (dir_at >= 0 && u32(dir_at) >= files->path.system_from));
+            auto [c, first] = canon_ids.try_emplace(identity(found, s), u32(id_file.size()));
             if (first) id_file.push_back(it->second);
             id.push_back(c->second);
         }
@@ -776,7 +801,8 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     bool build_units(const Vec<String>& targets, const Vec<Ftl::ProgramFiles::UnitFiles>& us,
                      const Vec<Pair<StringView, StringView>>& roots, const Vec<u32>& unit_search) {
-        std::tie(files->dirs, files->quote_dirs) = searches[0];
+        files->path = searches[0];
+        native_searches = searches.size() > 1 && any_of(searches, [](const IncludePath& p) { return p.builtin_from != ~0u; });
         usize total = 0;
         for (const String& t : targets) total += t.size() + 4;
         for (auto [a, b] : roots) total += a.size() + b.size() + 4;
@@ -800,7 +826,8 @@ struct IncludePlan : Ftl::ProgramFiles {
         if (c == "defined(__has_include)" || c == "defined(__has_embed)") return 1;
         for (StringView q : {StringView("__has_include(\""), StringView("__has_embed(\"")})
             if (c.size() > q.size() + 2 && c.starts_with(q) && c.ends_with("\")"))
-                return !search(f).resolve_include(c.substr(q.size(), c.size() - q.size() - 2), false, dir(f)).empty();
+                return !search(f).resolve_include(c.substr(q.size(), c.size() - q.size() - 2), false, dir(f), -1,
+                                                  nullptr, q.starts_with("__has_include")).empty();
         return 0;
     }
     const void* lib_image = nullptr;
@@ -986,7 +1013,7 @@ struct IncludePlan : Ftl::ProgramFiles {
                     i32 t = target_of(c.file, name, angle, c.next, true, &dir_at, &found);
                     if (t == Builtin) builtins += "#include <" + name + ">\n";
                     late_defs |= t != Builtin;
-                    if (found.empty() || canon_ids.contains(files->identity(found))) continue;
+                    if (found.empty() || canon_ids.contains(identity(found, search_of[c.file]))) continue;
                     file_of(found, dir_at, search_of[c.file], system[c.file]);
                     String owned;
                     add(read_included(found.c_str(), owned), {});
@@ -1069,7 +1096,7 @@ struct IncludePlan : Ftl::ProgramFiles {
             String path;
             i32 target = target_of(f, name, angle, next, c != StringView::npos, &dir_at, &path);
             if (!path.empty() && !ids.contains(key(path, search_of[f]))) {
-                auto same = canon_ids.find(files->identity(path));
+                auto same = canon_ids.find(identity(path, search_of[f]));
                 if (same != canon_ids.end()) {
                     if (share) other_reads.push_back({line + m.line, id_file[same->second]});
                     continue;
@@ -1254,7 +1281,7 @@ struct IncludePlan : Ftl::ProgramFiles {
     };
     Vec<Pending> pending;
     void prefetch(u32 f, u32 end) {
-        if (files->dirs.size() >= 2) [[unlikely]]
+        if (files->path.dirs.size() >= 2) [[unlikely]]
             prefetch_lines(f, end);
     }
     [[gnu::noinline]] void prefetch_lines(u32 f, u32 end) {
@@ -1262,7 +1289,7 @@ struct IncludePlan : Ftl::ProgramFiles {
         usize lines = 0;
         for (u32 i = f; i < end; ++i)
             for (const Mark& m : marks[i].list) lines += m.kind == MarkInclude;
-        if (lines * files->dirs.size() < 512) return;
+        if (lines * files->path.dirs.size() < 512) return;
         Vec<IncludeFiles::Probe> probes;
         Vec<u32> chains;
         for (u32 i = f; i < end; ++i) {

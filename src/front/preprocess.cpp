@@ -1367,6 +1367,9 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
         intm("__PDP_ENDIAN", 3412);
         intm("__BYTE_ORDER", 1234);
     }
+    if (uapi && included("linux/types.h"))
+        text("__bitwise \n__bitwise__ \n__aligned_u64 __u64 __attribute__((aligned(8)))\n"
+             "__aligned_le64 __le64 __attribute__((aligned(8)))\n");
     if (uapi && included("linux/version.h")) {
         fn("KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + ((c) > 255 ? 255 : (c)))\n");
         intm("LINUX_VERSION_CODE", 395276);

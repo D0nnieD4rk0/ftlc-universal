@@ -248,7 +248,7 @@ struct Options {
     String profile, pgo_train;
     int opt_level = 0;
     u32 quote_count = 0;
-    u32 system_from = 0;
+    u32 system_from = 0, builtin_from = ~0u;
     bool level_default = false;
     bool level_given = false;
     bool deps_only = false;
@@ -265,6 +265,7 @@ struct Options {
     bool c_before_c23 = false;
     bool gnu89_inline = false;
     bool native_object = false;
+    bool no_stdinc = false;
     bool compile_only = false;
     bool syntax_only = false;
     u8 test_crash = 0;
@@ -1007,7 +1008,8 @@ Options parse_args(int argc, char** argv) {
         }
         else if (!Ftl::target_os_unix && wasm_feature_option(a)) continue;
         else if ((a == "-Xlinker" || a == "-Xassembler") && i + 1 < argc) ++i;
-        else if (a == "-nostdinc" || a == "-nostdinc++" || a == "-save-temps") continue;
+        else if (a == "-nostdinc") o.no_stdinc = true;
+        else if (a == "-nostdinc++" || a == "-save-temps") continue;
         else if ((a.starts_with("-l") || a.starts_with("-L")) && (a.size() > 2 || i + 1 < argc)) {
             String v = a.size() > 2 ? a.substr(2) : String(argv[++i]);
             if (a[1] == 'L') o.lib_dirs.push_back(std::move(v));
@@ -1322,17 +1324,36 @@ Options parse_args(int argc, char** argv) {
             struct stat s{};
             return stat(d.c_str(), &s) == 0 ? Pair<u64, u64>{s.st_dev, s.st_ino} : Pair<u64, u64>{~0ull, 0};
         };
-        usize sys_at = o.include_dirs.size() - o.system_dirs.size() - o.after_dirs.size();
+#if defined(__linux__) && defined(__x86_64__)
+        const bool native_headers = o.native_object && Ftl::target_is_x64 && Ftl::target_os_linux;
+#else
+        constexpr bool native_headers = false;
+#endif
+        usize after_at = o.include_dirs.size() - o.after_dirs.size(), sys_at = after_at - o.system_dirs.size();
         Vec<Pair<u64, u64>> ids, seen;
+        Vec<String> defaults;
+        if (native_headers && !o.no_stdinc)
+            for (const char* d : linux_native_include_dirs) {
+                auto key = id(d);
+                if (key.first != ~0ull && contains(seen, key)) continue;
+                if (key.first != ~0ull) seen.push_back(key);
+                defaults.emplace_back(d);
+            }
         for (const String& d : o.include_dirs) ids.push_back(id(d));
         usize nq = o.quote_count;
         Vec<String> kept;
         for (usize k = 0; k < nq; ++k)
-            if (ids[k].first == ~0ull || (std::find(ids.begin() + sys_at, ids.end(), ids[k]) == ids.end()
+            if (ids[k].first == ~0ull || (!contains(seen, ids[k])
+                                          && std::find(ids.begin() + sys_at, ids.end(), ids[k]) == ids.end()
                                           && !(k + 1 == nq && nq < ids.size() && ids[k] == ids[nq])))
                 kept.push_back(std::move(o.include_dirs[k]));
         o.quote_count = u32(kept.size()), o.system_from = o.quote_count;
-        for (usize k = nq; k < o.include_dirs.size(); ++k) {
+        for (usize k = nq; k <= o.include_dirs.size(); ++k) {
+            if (native_headers && k == after_at) {
+                o.builtin_from = u32(kept.size());
+                for (String& d : defaults) kept.push_back(std::move(d));
+            }
+            if (k == o.include_dirs.size()) break;
             bool none = ids[k].first == ~0ull;
             if (!none && (contains(seen, ids[k])
                           || (k < sys_at && std::find(ids.begin() + sys_at, ids.end(), ids[k]) != ids.end())))
@@ -1894,7 +1915,7 @@ struct Unit {
     String defs, undefs;
     bool c_before_c23 = false, gnu89_inline = false, zmm = false;
     u8 contracts = 0;
-    u32 quote_count = 0;
+    u32 quote_count = 0, builtin_from = ~0u, system_from = ~0u;
     int opt_level = 0;
     bool fresh = false;
     i8 x87_long_double = 0;
@@ -2107,6 +2128,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     else
         for (const String& d : opt.include_dirs) u.include_dirs.push_back(absolute_spelling(d));
     u.quote_count = opt.quote_count;
+    if (opt.builtin_from != ~0u) u.builtin_from = opt.builtin_from, u.system_from = opt.system_from;
     Options::Lang lang = input_lang(opt, in, k);
     u.cxx = lang == Options::Lang::Cxx;
     if (lang >= Options::Lang::Asm)
@@ -2152,6 +2174,10 @@ String serialize_unit(const Unit& u) {
                                + std::to_string(u.x87_long_double) + (u.zmm ? "1" : "0"));
     for (const auto& [from, to] : u.macro_prefix_map) put_field(out, "pmfrom", from), put_field(out, "pmto", to);
     if (u.quote_count) put_field(out, "quotedirs", std::to_string(u.quote_count));
+    if (u.builtin_from != ~0u) {
+        put_field(out, "builtinfrom", std::to_string(u.builtin_from));
+        put_field(out, "systemfrom", std::to_string(u.system_from));
+    }
     put_field(out, "predefs", u.predefs);
     for (const String& h : u.headers) put_field(out, "header", h);
     put_field(out, "defs", u.defs), put_field(out, "undefs", u.undefs);
@@ -2202,6 +2228,8 @@ bool deserialize_unit(StringView in, Unit& u) {
         } else if (key == "pmfrom") u.macro_prefix_map.push_back({std::move(v), ""});
         else if (key == "pmto" && !u.macro_prefix_map.empty()) u.macro_prefix_map.back().second = std::move(v);
         else if (key == "quotedirs") u.quote_count = u32(std::atoi(v.c_str()));
+        else if (key == "builtinfrom") u.builtin_from = u32(std::atoi(v.c_str()));
+        else if (key == "systemfrom") u.system_from = u32(std::atoi(v.c_str()));
         else if (key == "predefs") u.predefs = std::move(v);
         else if (key == "source") u.src = std::move(v);
         else if (key == "header") u.headers.push_back(std::move(v));
@@ -2468,15 +2496,19 @@ bool pull_units(const Vec<Unit>& units, IncludePlan& plan, Vec<u8>& main_lines) 
     for (usize k = 0; k < units.size(); ++k) {
         const Unit& u = units[k];
         own[k] = u.predefs;
-        Pair<Vec<String>, usize> search{u.include_dirs, u.quote_count};
+        u32 system_from = plan.files->path.system_from;
+        if (system_from != ~0u && u.system_from != ~0u) system_from = u.system_from;
+        IncludePath search{u.include_dirs, u.quote_count, u.builtin_from, system_from};
         usize s = 0;
         while (s < plan.searches.size() && (plan.searches[s] != search || plan.search_cxx[s] != u.cxx)) ++s;
         unit_search.push_back(u32(s));
         if (s == plan.searches.size()) plan.searches.push_back(std::move(search)), plan.search_cxx.push_back(u.cxx);
         String forced = take_forced_includes(own[k]);
-        IncludeFiles inc{u.include_dirs, u.quote_count};
-        resolve_forced(forced, inc, u.cxx);
-        own[k] += forced;
+        if (!forced.empty()) {
+            IncludeFiles inc{plan.searches[s]};
+            resolve_forced(forced, inc, u.cxx);
+            own[k] += forced;
+        }
         String target = isa_predefs(pragma_target_isa(u.src, u.isa, u.scan.pragmas));
         auto t = std::ranges::find(targets, target);
         if (t == targets.end()) targets.push_back(std::move(target)), t = targets.end() - 1;
@@ -2587,7 +2619,7 @@ struct ProviderPass {
                 ub = ue;
                 continue;
             }
-            dirs = units && unit < units->size() ? &(*units)[unit].include_dirs : &x->dirs;
+            dirs = units && unit < units->size() ? &(*units)[unit].include_dirs : &x->path.dirs;
             unit_plugins.clear();
             usize lits = l.plugin_uses.size();
             Vec<Ftl::Token> head, body;
@@ -3017,13 +3049,11 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     enable_arena_chunk_prefault();
     front_end_cache_group(true);
     Vec<u8> main_lines, foreign_main_lines;
-    IncludeFiles inc{opt.include_dirs, opt.quote_count};
+    IncludeFiles inc{{opt.include_dirs, opt.quote_count, opt.builtin_from, opt.user_deps ? opt.system_from : ~0u}};
     diag_set_system_dirs(Vec<String>(opt.include_dirs.begin() + opt.system_from, opt.include_dirs.end()));
     Vec<String> deps;
     StringSet system_deps;
     IncludePlan plan;
-    if (opt.user_deps)
-        plan.system_from = opt.system_from;
     plan.files = &inc;
     String src;
     TextScan spliced;
@@ -3778,6 +3808,11 @@ bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache:
             u64 isa = isa_native();
             h.add_u64(isa), p.add_u64(isa);
         }
+    }
+    if (opt.builtin_from != ~0u) {
+        h.field("native include search").add_u64(opt.quote_count).add_u64(opt.builtin_from).add_u64(opt.system_from);
+        h.add_u64(opt.include_dirs.size());
+        for (const String& d : opt.include_dirs) h.field(d);
     }
     if (const char* sde = std::getenv("SOURCE_DATE_EPOCH")) h.field("SOURCE_DATE_EPOCH"), h.field(sde);
     key = h.finish();
