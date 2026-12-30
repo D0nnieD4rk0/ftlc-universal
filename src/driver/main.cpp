@@ -993,6 +993,8 @@ Options parse_args(int argc, char** argv) {
                 if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
                 if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
                     option_error("'%s': FTLC does not support shared libraries (it writes static executables)", a.c_str());
+                if (Ftl::target_os_unix && (flag == "--wrap" || flag == "-wrap" || flag.starts_with("--wrap=") || flag.starts_with("-wrap=")))
+                    option_error("'%s': FTLC does not support symbol wrapping (it binds calls before the linker runs)", a.c_str());
                 if (e == v && e < a.size() && (flag == "-l" || flag == "-L" || flag == "-z")) v = e + 1, e = min(a.find(',', v), a.size());
                 if (e > v && a.compare(at, 2, "-l") == 0) o.libs.push_back({o.inputs.size(), a.substr(v, e - v)});
                 if (e > v && a.compare(at, 2, "-L") == 0) o.lib_dirs.push_back(a.substr(v, e - v));
