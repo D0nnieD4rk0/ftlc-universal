@@ -25,7 +25,7 @@ jobs:
       - name: Install build and test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-14 qemu-user
+          sudo apt-get install -y --no-install-recommends g++-14 qemu-user libsqlite3-dev
       - name: Generate embedded sources
         run: |
           mkdir -p build/gen
@@ -112,6 +112,24 @@ jobs:
             "${qemu[@]}" build/stage2 -std=c++23 -O3 "${flags[@]}" build/smoke.cpp -o "build/smoke-cpp-$mode"
             "${qemu[@]}" "build/smoke-cpp-$mode"
           done
+      - name: Check native Linux headers and spawn actions
+        run: |
+          out=build/native-object/linux
+          mkdir -p "$out/after" "$out/child"
+          ln -s /usr/include "$out/system"
+          printf '#error unexpected stdio.h\n' > "$out/after/stdio.h"
+          touch "$out/child/only-in-child"
+          headers=tests/native_object/headers.c
+          build/stage2 --native-object -O2 -DEXPECT_HOST "$headers" -o "$out/headers.o"
+          for flag in -I -isystem -idirafter; do
+            build/stage2 --native-object -O2 -DEXPECT_HOST "$flag" "$out/system" -idirafter "$out/after" "$headers" -o "$out/alias.o"
+          done
+          build/stage2 --native-object -nostdinc "$headers" -o "$out/restricted.o"
+          build/stage2 -O2 "$headers" -o "$out/standalone"
+          "$out/standalone"
+          build/stage2 --native-object -O2 tests/native_object/spawn_fchdir.c -o "$out/spawn.o"
+          cc -no-pie "$out/spawn.o" -o "$out/spawn"
+          (cd "$out" && ./spawn)
       - name: Test native object interop under Ivy Bridge
         timeout-minutes: 5
         run: |
@@ -129,6 +147,43 @@ jobs:
             cc -no-pie -pthread -o "$out/interop" "$out/interop.o" "$out/libinterop_archive.a" \
               -L"$out" -Wl,-rpath,'$ORIGIN' -linterop_shared
             "${qemu[@]}" "$out/interop"
+          done
+          out=build/native-object/variadic
+          mkdir -p "$out"
+          cc -std=c11 -march=x86-64 -O2 -c "$fixtures/variadic_host.c" -o "$out/host.o"
+          for opt in O0 O2 O3; do
+            "${qemu[@]}" build/stage2 --native-object -std=c17 -march=x86-64 "-$opt" "$fixtures/variadic.c" -o "$out/$opt.o"
+            cc -no-pie "$out/$opt.o" "$out/host.o" -o "$out/$opt"
+            "${qemu[@]}" "$out/$opt"
+          done
+          out=build/native-object/ownership
+          mkdir -p "$out"
+          cc -std=c17 -D_GNU_SOURCE -march=x86-64 -O2 -c "$fixtures/ownership_host.c" -o "$out/host.o"
+          for opt in O0 O2 O3; do
+            "${qemu[@]}" build/stage2 --native-object -std=c17 -D_GNU_SOURCE -march=x86-64 "-$opt" "$fixtures/ownership.c" -o "$out/$opt.o"
+            cc -no-pie "$out/$opt.o" "$out/host.o" -o "$out/$opt"
+            "${qemu[@]}" "$out/$opt"
+          done
+          out=build/native-object/views
+          mkdir -p "$out"
+          for opt in O0 O2 O3; do
+            for order in ab ba; do
+              if [[ $order == ab ]]; then
+                sources=("$fixtures/views_a.c" "$fixtures/views_b.c")
+              else
+                sources=("$fixtures/views_b.c" "$fixtures/views_a.c")
+              fi
+              "${qemu[@]}" build/stage2 --native-object -std=c17 -march=x86-64 "-$opt" "${sources[@]}" -o "$out/$opt-$order.o"
+              cc -no-pie "$out/$opt-$order.o" -o "$out/$opt-$order"
+              "${qemu[@]}" "$out/$opt-$order"
+            done
+          done
+          out=build/native-object/linux-headers
+          mkdir -p "$out"
+          for opt in O0 O2 O3; do
+            "${qemu[@]}" build/stage2 --native-object -std=c17 -D_GNU_SOURCE -march=x86-64 "-$opt" "$fixtures/linux_headers.c" -o "$out/$opt.o"
+            cc -no-pie "$out/$opt.o" -o "$out/$opt"
+            "${qemu[@]}" "$out/$opt"
           done
           out=build/native-object/tls
           mkdir -p "$out"
