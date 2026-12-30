@@ -80,7 +80,7 @@ Program Parser::run() {
                 while (r->link) r = r->link;
                 if (!r->body) f->link = nullptr, r->link = f;
             }
-    if (user_malloc_ && runtime_func("__ftl_um_all"))
+    if ((user_malloc_ || native_object) && runtime_func("__ftl_um_all"))
         for (auto [from, to] : {Pair<const char*, const char*>{"alloc", "alloc"}, {"node_take", "alloc"},
                  {"node_alloc", "alloc"}, {"node_free", "node_free"}, {"", "calloc"}, {"alloc_exc", "alloc_exc"},
                  {"alloc_aligned", "alloc_aligned"}, {"aligned", "aligned"}, {"vec_set_capacity", "vec_set_capacity"},

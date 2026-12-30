@@ -7,11 +7,12 @@
 #endif
 struct __ftl_vec { char* p; long n; long cap; };
 void* aligned_alloc(unsigned long al, unsigned long n);
+int __builtin_is_constant_evaluated(void);
 __attribute__((noinline)) static char* __ftl_vec_alloc_aligned(long bytes, long al) {
   return (char*)aligned_alloc((unsigned long)al, (unsigned long)bytes);
 }
 static char* __ftl_vec_alloc(long bytes, long esz) {
-  return bytes <= 1024 || (esz & -esz) <= 16 ? (char*)malloc((unsigned long)bytes) : __ftl_vec_alloc_aligned(bytes, esz & -esz);
+  return (bytes <= 1024 && (!__builtin_ftl_native_object() || __builtin_is_constant_evaluated())) || (esz & -esz) <= 16 ? (char*)malloc((unsigned long)bytes) : __ftl_vec_alloc_aligned(bytes, esz & -esz);
 }
 __attribute__((noinline)) char* __ftl_vec_reservation(long bytes) {
   unsigned long lim[2];

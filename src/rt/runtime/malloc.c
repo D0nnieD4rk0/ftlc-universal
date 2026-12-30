@@ -520,7 +520,17 @@ __attribute__((noinline)) void* __ftl_malloc_slow(unsigned long n) {
   if (c > __FTL_HL_MAX) *(long*)(p - 8) = __FTL_TAG(p);
   return p;
 }
+void* __ftl_libc_malloc(unsigned long n);
+void* __ftl_libc_calloc(unsigned long n, unsigned long m);
+void* __ftl_libc_realloc(void* p, unsigned long n);
+void __ftl_libc_free(void* p);
+unsigned long __ftl_libc_malloc_usable_size(void* p);
+static inline void* __ftl_host_block(void* p) {
+  if (!p) errno = 12;
+  return p;
+}
 void* malloc(unsigned long n) {
+  if (__builtin_ftl_native_object()) return __ftl_host_block(__ftl_libc_malloc(n));
   if (n <= 1024) {
     long c = (long)((n + 15) >> 4);
     char* p = __ftl_free_lists[c];
@@ -626,6 +636,10 @@ __attribute__((noinline)) void __ftl_free_hdr(char* c) {
   __ftl_free_slow(c, w);
 }
 void free(void* p) {
+  if (__builtin_ftl_native_object()) {
+    __ftl_libc_free(p);
+    return;
+  }
   if (!p) return;
   char* c = (char*)p;
   long hc = __ftl_hl_class(c);
@@ -728,6 +742,7 @@ void __ftl_node_free(char* p, long n) {
   }
 }
 unsigned long malloc_usable_size(void* p) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_malloc_usable_size(p);
   if (!p) return 0;
   long hc = __ftl_hl_class((char*)p);
   if (hc) return (unsigned long)(hc << 4);
@@ -736,6 +751,7 @@ unsigned long malloc_usable_size(void* p) {
   return (unsigned long)sz;
 }
 void* calloc(unsigned long n, unsigned long m) {
+  if (__builtin_ftl_native_object()) return __ftl_host_block(__ftl_libc_calloc(n, m));
   unsigned long t = n * m;
   if ((m && t / m != n) || t > 0x7fffffffffffUL) { errno = 12; return 0; }
   if (t <= 1024 && __ftl_free_lists[(t + 15) >> 4]) return __ftl_alloc((long)t);
@@ -769,12 +785,17 @@ void* __ftl_um_calloc(unsigned long n, unsigned long m) {
 char* __ftl_um_alloc_exc(long n) {
   char* u = (char*)malloc((unsigned long)n);
   if (u) return (char*)memset(u, 0, (unsigned long)n);
-  if (n > 496) __ftl_out_of_memory();
+  if (n > 496 || __builtin_ftl_native_object()) __ftl_out_of_memory();
   u = __ftl_exc_spare[__FTL_XADD4(&__ftl_exc_turn, 1) & 3] + 16;
   return (char*)memset(u, 0, 496);
 }
 void* memcpy(void* d, const void* s, unsigned long n);
 void* realloc(void* p, unsigned long n) {
+  if (__builtin_ftl_native_object()) {
+    void* q = __ftl_libc_realloc(p, n);
+    if (!q && (n || !p)) errno = 12;
+    return q;
+  }
   if (!p) return malloc(n);
   if (!n) {
     free(p);

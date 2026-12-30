@@ -812,9 +812,17 @@ const char* strerrorname_np(int e) {
   };
   return e >= 0 && e < 134 ? name[e] : 0;
 }
+int __ftl_libc_posix_memalign(void** out, unsigned long al, unsigned long n);
+static void* __ftl_host_aligned(unsigned long al, unsigned long n) {
+  void* p = 0;
+  int e = __ftl_libc_posix_memalign(&p, al, n);
+  if (e) errno = e;
+  return p;
+}
 void* __ftl_aligned(unsigned long al, unsigned long n) {
   if (al <= 16) return malloc(n);
   if (n > 0x7fffffffffffUL || al > 0x7fffffffffffUL) { errno = 12; return 0; }
+  if (__builtin_ftl_native_object()) return __ftl_host_aligned(al, n);
   unsigned long r = (n + al - 1) & ~(al - 1);
   if (r <= 1024 && al <= 1024) return malloc(r ? r : al);
   char* p = (char*)malloc(n + al + 16 > 1040 ? n + al + 16 : 1040);
@@ -831,6 +839,7 @@ void* __ftl_um_aligned(unsigned long al, unsigned long n) {
   void* u = malloc(r ? r : al);
   if (!((unsigned long)u & (al - 1))) return u;
   free(u);
+  if (__builtin_ftl_native_object()) return __ftl_host_aligned(al, n);
   char* p = (char*)__ftl_malloc_slow(r <= 1024 && al <= 1024 ? (r ? r : al) : n + al + 16 > 1040 ? n + al + 16 : 1040);
   __ftl_last_block_zeroed = 0;
   if (r <= 1024 && al <= 1024) return p;
