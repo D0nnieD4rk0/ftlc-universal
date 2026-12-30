@@ -1467,6 +1467,9 @@ void __ftl_spawn_child(struct __ftl_spawn_args* a) {
     else if (x->kind == 1) r = __builtin_syscall(__FTL_NR_close, x->fd) == -9 && x->fd < 0 ? -9 : 0;
     else if (x->kind == 2) r = __builtin_syscall(__FTL_NR_chdir, (long)x->path);
     else if (x->kind == 4) r = __builtin_syscall(__FTL_NR_close_range, x->fd, (long)~0U, 0);
+#if defined(__linux__)
+    else if (x->kind == 5) r = __builtin_syscall(__FTL_NR_fchdir, x->fd);
+#endif
     else {
       r = __builtin_syscall(__FTL_NR_openat, -100L, (long)x->path, x->to, x->mode);
       if (r >= 0 && r != x->fd) {
