@@ -142,9 +142,10 @@ struct __ftl_rx_wide {
   void __compile(const vector<unsigned>& t, regex::flag_type f) {
     vector<unsigned> pat;
     bool backref = false, in_class = false;
+    const bool posix = (f & (regex::basic | regex::extended | regex::awk | regex::grep | regex::egrep)) != 0;
     for (unsigned long i = 0, n = t.size(); i < n;) {
       unsigned c = t[i++];
-      if (c == '.' && !in_class) {
+      if (c == '.' && !in_class && !posix) {
         for (unsigned x : {0x5bu, 0x5eu, 10u, 13u, 0x2028u, 0x2029u, 0x5du}) pat.push_back(x);
         continue;
       }
@@ -155,7 +156,8 @@ struct __ftl_rx_wide {
       }
       in_class = in_class ? c != ']' : c == '[';
       if (c != '\\' || i == n) continue;
-      unsigned long digits = t[i] == 'u' ? 4 : t[i] == 'x' ? 2 : 0, v = 0, k = 0;
+      if (posix && in_class) continue;
+      unsigned long digits = posix ? 0 : t[i] == 'u' ? 4 : t[i] == 'x' ? 2 : 0, v = 0, k = 0;
       for (; k < digits && i + 1 + k < n && t[i + 1 + k] < 128 && __ftl_hexval((int)t[i + 1 + k]) >= 0; ++k)
         v = v * 16 + __ftl_hexval((int)t[i + 1 + k]);
       backref |= t[i] >= '1' && t[i] <= '9';
@@ -173,6 +175,7 @@ struct __ftl_rx_wide {
     for (unsigned c : pat) s += (char)(c < 128 ? c : 128 + (__class(c) < 127 ? __class(c) : 127));
     __n = regex(s, f);
     if (!backref && __cut.size() < 128) return;
+    if (posix) throw regex_error(11, "FTLC does not support this many distinct characters, or a back reference, in a wide POSIX pattern");
     __k = 6;
     __cut.clear();
     pat.push_back(0);
