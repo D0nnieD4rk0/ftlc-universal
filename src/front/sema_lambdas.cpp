@@ -911,7 +911,7 @@ Expr* Parser::generic_lambda(LambdaCtx* L, Vec<Pair<u32, Var*>>& init_vars, SrcL
                 if (v->bf() ? !v->bf()->bit_width || v->bf_obj()->global : !in_lambda || owns_var(fn_, v)) continue;
                 const bool self = v->name == S_this || sym == S_this;
                 if ((!self && !mentioned(sym)) || constexpr_image_of_.contains(v)) continue;
-                if (in_lambda && !self && !can_capture(v, lambdas_.size() - 1)) continue;
+                if (in_lambda && !can_capture(v, lambdas_.size() - 1)) continue;
                 if (v->bf() && L->default_ref)
                     fatal(loc, "cannot bind bit-field '{}' to a reference", String(interner().name(sym)));
                 if (captured(v)) continue;
@@ -1077,6 +1077,12 @@ Func* Parser::instantiate_generic_lambda(Type* cls, Vec<Expr*>& args, SrcLoc loc
     if (self_param && !by_type) key += "self" + std::to_string(self_lv) + (self_prv ? "p" : "");
     auto it = g->inst.find(key);
     if (it != g->inst.end()) return it->second;
+    if (usize close = closer(g->param_pos); !args.empty()
+        && std::none_of(toks_.begin() + g->param_pos, toks_.begin() + close, [](const Token& t) { return t.kind == Tok::Ellipsis; })) {
+        Vec<usize> ignored;
+        usize takes = lambda_auto_params(g->param_pos, ignored) - self_param;
+        if (args.size() > takes) fatal(loc, "no matching call to the lambda: it takes {} arguments, not {}", takes, args.size());
+    }
     ThinVec<PlainPair<u32, TArg>> tb;
     if (g->tmpl) {
         Vec<TArg> bound;

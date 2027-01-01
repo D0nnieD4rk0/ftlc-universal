@@ -6352,12 +6352,12 @@ bool Parser::import_decl() {
 }
 
 int Parser::namespace_alias_target() {
-    accept(Tok::ColonColon);
+    bool global = accept(Tok::ColonColon);
     usize end;
-    int target = qual_chain(0, &end);
+    int target = qual_chain(0, &end, global ? 0 : qual_none);
     const Entry* t = nullptr;
     if (end == 0 || !is(Tok::Ident)) {
-        t = is(Tok::Ident) ? lookup(peek().sym) : nullptr;
+        t = !is(Tok::Ident) ? nullptr : global ? lookup_in(0, peek().sym) : lookup(peek().sym);
     } else {
         pos_ += end;
         t = lookup_q(target, peek().sym);
@@ -10070,7 +10070,10 @@ Expr* Parser::aggregate_init(Expr* obj, Expr* list) {
             paren_subaggregate(b.ty, a, list);
             if (a->kind == ExprKind::InitList && a->args().empty() && empty_class(b.ty) && !needs_construction(b.ty)) continue;
             if (live_.size() > elems_mark) add_elem_cleanup(a, elems_mark, a);
-            seq = comma(seq, a->kind != ExprKind::InitList ? copy_into(m, a, loc, true)
+            bool converts = a->kind != ExprKind::InitList && a->ty->is_class() && b.ty->is_class() && a->ty->sd != b.ty->sd
+                && !is_base_of(b.ty, a->ty, nullptr);
+            seq = comma(seq, converts ? init_member(m, a, loc)
+                             : a->kind != ExprKind::InitList ? copy_into(m, a, loc, true)
                              : needs_construction(b.ty) ? list_init(b.ty, m, a, loc)
                                                         : aggregate_init(m, a));
         } else if (needs_construction(b.ty)) {
