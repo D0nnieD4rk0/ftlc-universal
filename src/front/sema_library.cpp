@@ -4479,6 +4479,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     if (cxx() && peek(1).kind == Tok::LParen
         && (name.starts_with("__is_") || name.starts_with("__has_") || name == "__builtin_is_implicit_lifetime"))
         if (Expr* tr = gnu_type_trait(name, loc)) return trait_in_context_ = false, tr;
+    if (cxx() && name == "__builtin_structured_binding_size" && peek(1).kind == Tok::LParen) return binding_size(loc);
     if (cxx() && peek(1).kind == Tok::LParen
         && (name == "__builtin_is_corresponding_member" || name == "__builtin_is_pointer_interconvertible_with_class"))
         return member_pointer_trait(name, loc);

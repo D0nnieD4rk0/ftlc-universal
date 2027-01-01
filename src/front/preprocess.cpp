@@ -2491,6 +2491,7 @@ struct Preprocessor {
                 int_macro("__cpp_lib_replaceable_contract_violation_handler", 202603, true);
             }
             if (lex_options.cxx26) {
+                int_macro("__cpp_structured_bindings", 202411, true);
                 int_macro("__cpp_deleted_function", 202403, true);
                 int_macro("__cpp_lib_constrained_equality", 202403, true);
                 int_macro("__cpp_lib_saturation_arithmetic", 202603, true);
@@ -3075,7 +3076,7 @@ struct Preprocessor {
                 "__builtin_readcyclecounter", "__builtin_counted_by_ref", "__builtin_preserve_access_index",
                 "__builtin_allow_runtime_check", "__builtin_align_up", "__builtin_align_down", "__builtin_is_aligned",
                 "__builtin_is_cpp_trivially_relocatable", "__builtin_is_replaceable", "__builtin_is_within_lifetime",
-                "__builtin_is_virtual_base_of", "__builtin_trivially_relocate", "__builtin_structured_binding_size",
+                "__builtin_is_virtual_base_of", "__builtin_trivially_relocate",
                 "__builtin_common_type", "__builtin_get_vtable_pointer", "__builtin_verbose_trap",
                 "__builtin_operator_new", "__builtin_operator_delete", "__builtin_char_memchr",
                 "__builtin_assume_separate_storage", "__builtin_vectorelements", "__builtin_dump_struct",

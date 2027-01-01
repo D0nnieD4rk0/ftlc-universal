@@ -886,6 +886,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool final_pending_ = false;
     bool memptr_cv_taken_ = false;
     bool ref_cond_decl_ = false;
+    Var* cond_binding_ = nullptr;
+    bool cond_switch_ = false;
     bool sb_inner_ = false;
     bool pick_only_ = false;
     bool in_support_ = false;
@@ -1736,6 +1738,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     static bool type_trait_name(StringView base);
     bool trait_value(StringView base, ListRef<Type*> ts);
     Expr* gnu_type_trait(StringView name, SrcLoc loc);
+    Expr* binding_size(SrcLoc loc);
+    i64 binding_count(Type* t, SrcLoc loc);
 #if FTLC_CUDA
     const TemplateDef* pattern_of_ = nullptr;
     Type* value_param_type(u32 sym);
@@ -7148,7 +7152,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k = InitKind::List);
     Expr* no_explicit_ctor(Expr* c, Type* cls, SrcLoc loc);
     void no_explicit_default(Type* cls, SrcLoc loc);
-    Expr* condition_or_decl(Stmt* s, bool decl_only = false);
+    Expr* condition_or_decl(Stmt* s, bool decl_only = false, bool is_switch = false);
     bool declares_condition() const;
     UnorderedMap<u32, Func*> array_helpers_;
 };

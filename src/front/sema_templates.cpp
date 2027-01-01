@@ -12891,6 +12891,57 @@ bool Parser::aggregate_class(const StructDef* sd) {
     return r;
 }
 
+Expr* Parser::binding_size(SrcLoc loc) {
+    next();
+    expect(Tok::LParen);
+    Type* t = type_name();
+    expect(Tok::RParen);
+    if (is_dependent(t)) return in_pattern_ ? dependent_value_ref(loc) : int_lit(0, ulong_type, loc);
+    i64 n = binding_count(t, loc);
+    if (n < 0 && !sfinae_fails()) fatal(loc, "type '{}' cannot be decomposed into structured bindings", Types::display(t));
+    return int_lit(max<i64>(n, 0), ulong_type, loc);
+}
+
+i64 Parser::binding_count(Type* t, SrcLoc loc) {
+    if (t->kind == TypeKind::Array) return t->count == Type::unknown_count ? -1 : t->count;
+    if (!t->is_struct() || !t->sd) return -1;
+    complete_lazy(t);
+    if (!t->sd->complete || t->sd->is_union || t->sd->is_closure) return -1;
+    if (lib_tuple_like(t)) {
+        if (!is_hook(t->sd->tmpl->name, HookId::lib_array)) return i64(t->sd->fields.size());
+        u32 off;
+        const Field* f = find_field(t, hook(HookId::array_elems), &off);
+        return f && f->ty->kind == TypeKind::Array ? f->ty->count : 0;
+    }
+    if (tuple_like(t, t->cv)) {
+        Type* inst = instantiate_class(named_template("tuple_size"), {TArg{Types::unqual(t), 0}});
+        i64 n;
+        if (Expr* v = inst && inst->is_struct() ? static_member(inst, S_value, loc) : nullptr; v && const_eval(v, &n)) return n;
+    }
+    if (is_gnu_vector(t) || is_cxx_gvec(t)) return t->sd->fields[0].ty->count;
+    if (!t->sd->user_class && !aggregate_class(t->sd)) return -1;
+    const StructDef* from = nullptr;
+    i64 n = 0;
+    auto count = [&](auto& self, const StructDef* sd) -> bool {
+        for (const Field& f : sd->fields) {
+            if (f.top_anon) return false;
+            if (!f.name) continue;
+            if (from && from != sd) return false;
+            from = sd, ++n;
+            if (!sd->user_class) {
+                if (interner().name(f.name).starts_with("__")) return false;
+            } else if (access_denied(t->sd, {f.name, nullptr, nullptr}, t->sd, true) || (sfinae_ && sfinae_fail_)) {
+                return false;
+            }
+        }
+        return std::ranges::all_of(sd->bases, [&](const BaseSpec& b) {
+            const StructDef* had = from;
+            return !b.ty->is_struct() || !b.ty->sd || (self(self, b.ty->sd) && !(had && had == from && derives_from(b.ty->sd, had)));
+        });
+    };
+    return count(count, t->sd) ? n : -1;
+}
+
 Expr* Parser::gnu_type_trait(StringView name, SrcLoc loc) {
 #if FTLC_CUDA
     if (name == "__is_ftl_device_callable") return device_callable(loc);

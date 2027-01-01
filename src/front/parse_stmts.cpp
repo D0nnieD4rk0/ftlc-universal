@@ -2008,8 +2008,18 @@ Stmt* Parser::local_decl() {
         group->list().push_back(d);
         if (Expr* t = flush_temps(tmark)) group->list().push_back(expr_stmt(t, loc));
         if (!by_ref) register_live(hidden);
+        if (cond) {
+            if (init->ty->kind == TypeKind::Array) fatal(loc, "a structured binding of an array cannot be a condition");
+            cond_binding_ = hidden;
+            if (tuple_like(unref(hidden->ty), hcv)) {
+                if (cond_switch_) fatal(loc, "FTLC does not support a structured binding of a tuple-like class as a switch condition");
+                Expr* test = cast(condition(var_ref(hidden, loc)), bool_type);
+                cond_binding_ = new_temp(bool_type, loc);
+                group->list().push_back(expr_stmt(assign(var_ref(cond_binding_, loc), test), loc));
+            }
+        }
         bind_names(hidden, names, group->list(), loc);
-        expect(Tok::Semi);
+        if (!cond || !(is(Tok::RParen) || is(Tok::Semi))) expect(Tok::Semi);
         return group;
     }
     Type* auto_first = nullptr;
@@ -4360,7 +4370,7 @@ Stmt* Parser::statement_inner() {
             expect(Tok::LParen);
             usize cfrom = pos_, cm = temps_.size();
             Stmt* holder = mk_stmt(StmtKind::If, loc);
-            Expr* c = rvalue(condition_or_decl(holder));
+            Expr* c = rvalue(condition_or_decl(holder, false, true));
             Vec<Func*> convs, hiders;
             if (cxx() && c->ty->is_struct()) conversion_functions(c->ty, convs, hiders);
             Type* to = nullptr;
@@ -4959,13 +4969,13 @@ void Parser::warn_deprecated_call(Func* f, SrcLoc loc) {
 bool Parser::declares_condition() const {
     for (usize k = pos_; k < toks_.size(); k = top_next(k)) {
         Tok t = toks_[k].kind;
-        if (t == Tok::Assign || (t == Tok::LBrace && toks_[k - 1].kind == Tok::Ident)) return true;
+        if (t == Tok::Assign || (t == Tok::LBrace && (toks_[k - 1].kind == Tok::Ident || toks_[k - 1].kind == Tok::RBrack))) return true;
         if (t == Tok::Eof || t == Tok::Semi || closes(t)) return false;
     }
     return false;
 }
 
-Expr* Parser::condition_or_decl(Stmt* s, bool decl_only) {
+Expr* Parser::condition_or_decl(Stmt* s, bool decl_only, bool is_switch) {
     if (!cxx()) return expression();
     bool has_semi = false, init = false;
     for (usize k = pos_; !decl_only; k = top_next(k)) {
@@ -4975,7 +4985,7 @@ Expr* Parser::condition_or_decl(Stmt* s, bool decl_only) {
             has_semi = true;
             break;
         }
-        init |= t == Tok::Assign || (t == Tok::LBrace && toks_[k - 1].kind == Tok::Ident);
+        init |= t == Tok::Assign || (t == Tok::LBrace && (toks_[k - 1].kind == Tok::Ident || toks_[k - 1].kind == Tok::RBrack));
     }
     bool decl = decl_only || ((has_semi || init) && starts_decl());
     if (!decl && !has_semi) return expression();
@@ -4997,6 +5007,14 @@ Expr* Parser::condition_or_decl(Stmt* s, bool decl_only) {
     SrcLoc loc = peek().loc();
     usize at = pos_;
     DeclSpec ds = decl_spec();
+    if (ds.is_auto && peek(is(Tok::Amp) || is(Tok::AmpAmp) ? 1 : 0).kind == Tok::LBrack) {
+        pos_ = at;
+        ref_cond_decl_ = true;
+        cond_switch_ = is_switch;
+        Stmt* ld = local_decl();
+        s->init = first ? block_of({first, ld}, loc) : ld;
+        return var_ref(cond_binding_, loc);
+    }
     u32 name;
     declarator(ds, &name, nullptr);
     pos_ = at;
