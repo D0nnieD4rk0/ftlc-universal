@@ -922,7 +922,9 @@ static int __ftl_hosts_reverse(const void* addr, int family) {
 #endif
   return hit;
 }
+int __ftl_libc_getnameinfo(const struct sockaddr*, socklen_t, char*, socklen_t, char*, socklen_t, int);
 int getnameinfo(const struct sockaddr* sa, socklen_t len, char* host, socklen_t hl, char* serv, socklen_t sl, int flags) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_getnameinfo(sa, len, host, hl, serv, sl, flags);
   const struct sockaddr_in* a4 = (const struct sockaddr_in*)sa;
   const struct sockaddr_in6* a6 = (const struct sockaddr_in6*)sa;
   if (sa->sa_family != 2 && sa->sa_family != 10) return -6;
@@ -997,7 +999,9 @@ __attribute__((noinline)) static void __ftl_service(const char* s, int socktype,
   p[0] = socktype == 0 || socktype == 1 ? __ftl_find_service(s, 0, "tcp", name, proto) : -1;
   p[1] = socktype == 0 || socktype == 2 ? __ftl_find_service(s, 0, "udp", name, proto) : -1;
 }
+int __ftl_libc_getaddrinfo(const char*, const char*, const struct addrinfo*, struct addrinfo**);
 int getaddrinfo(const char* node, const char* service, const struct addrinfo* hints, struct addrinfo** res) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_getaddrinfo(node, service, hints, res);
   int family = hints ? hints->ai_family : 0;
   if (!node && !service) return -2;
   if (family && family != 2 && family != 10) return -6;
@@ -1095,7 +1099,15 @@ int getaddrinfo(const char* node, const char* service, const struct addrinfo* hi
 }
 struct hostent { char* h_name; char** h_aliases; int h_addrtype; int h_length; char** h_addr_list; };
 int h_errno;
+struct hostent* __ftl_libc_gethostbyname(const char*);
+struct hostent* __ftl_libc_gethostbyaddr(const void*, unsigned, int);
+int* __ftl_libc___h_errno_location(void);
+static struct hostent* __ftl_host_hostent(struct hostent* h) {
+  if (!h) h_errno = *__ftl_libc___h_errno_location();
+  return h;
+}
 struct hostent* gethostbyname(const char* name) {
+  if (__builtin_ftl_native_object()) return __ftl_host_hostent(__ftl_libc_gethostbyname(name));
   static struct hostent h;
   static unsigned char addrs[8][16];
   static char* list[9];
@@ -1122,6 +1134,7 @@ const char* hstrerror(int e) {
   return e < 0 ? "Resolver internal error" : e < 5 ? text[e] : "Unknown resolver error";
 }
 struct hostent* gethostbyaddr(const void* addr, unsigned len, int type) {
+  if (__builtin_ftl_native_object()) return __ftl_host_hostent(__ftl_libc_gethostbyaddr(addr, len, type));
   static struct hostent h;
   static unsigned char bytes[16];
   static char *list[2], *aliases[1], host[256];
@@ -1143,7 +1156,9 @@ struct hostent* gethostbyaddr(const void* addr, unsigned len, int type) {
   h.h_name = host, h.h_aliases = aliases, h.h_addrtype = type, h.h_length = (int)len, h.h_addr_list = list;
   return &h;
 }
+void __ftl_libc_freeaddrinfo(struct addrinfo*);
 void freeaddrinfo(struct addrinfo* ai) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_freeaddrinfo(ai);
   while (ai) {
     struct addrinfo* n = ai->ai_next;
     free(ai->ai_canonname);
