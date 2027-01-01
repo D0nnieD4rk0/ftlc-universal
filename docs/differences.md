@@ -91,16 +91,16 @@ does not support gives one error (the few noted below throw at run time instead)
 - `std::formatter` for `std::vector<bool>::reference` needs `<format>`.
 - `std::streampos` is a `long`.
 - No C++98 binders (`bind1st`, `mem_fun` ...) or `<strstream>`.
-- `std::regex` is ECMAScript only: a POSIX grammar compiles and throws `std::regex_error` at run time.
-  `std::wregex` is an error.
+- `std::regex` and `std::wregex` are ECMAScript only: a POSIX grammar compiles and throws `std::regex_error` at run time.
 - Locales: only `"C"`, `"POSIX"`, `"C.UTF-8"` and `""`. `std::locale` with another name throws `std::runtime_error`
   at run time; `setlocale` returns null.
 - Wide-character functions (`iswalpha`, `towupper` ...) know only ASCII.
 - `scanf` follows the C standard where glibc does not: a field that only begins a number (`"12e+3"` read with `%4lf`, `"0xZ"` with `%x`, `"0b2"` with `%b`) is a matching failure, not 12 or 0.
 - No `iconv`: UTF-8 only.
 - Time zones: `std::chrono` knows only UTC; on Linux `localtime` and `TZ` use the system's zone files.
-- No DNS on Linux: `getaddrinfo` takes numeric addresses, `localhost` and `/etc/hosts` names.
-  On macOS and Windows it uses the system's resolver.
+- No DNS in a standalone Linux program: `getaddrinfo` takes numeric addresses, `localhost` and `/etc/hosts` names.
+  With `--native-object`, and on macOS and Windows, it uses the system's resolver.
+- `backtrace` finds no frames in a standalone Linux program; with `--native-object` it is the system's.
 - Thread cancellation is deferred only, and only `pthread_testcancel` and the condition variable waits act on it,
   not `read`, `sleep` or other blocking calls; robust mutexes behave as normal ones; no
   `mq_notify` with `SIGEV_THREAD`.

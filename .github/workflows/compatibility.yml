@@ -130,6 +130,21 @@ jobs:
           build/stage2 --native-object -O2 tests/native_object/spawn_fchdir.c -o "$out/spawn.o"
           cc -no-pie "$out/spawn.o" -o "$out/spawn"
           (cd "$out" && ./spawn)
+      - name: Check C++26 and Linux API regressions
+        run: |
+          out=build/language
+          mkdir -p "$out"
+          for opt in O0 O3; do
+            build/stage2 -std=c++26 "-$opt" tests/language/cxx26.cpp -o "$out/cxx26-$opt"
+            "$out/cxx26-$opt"
+            build/stage2 -std=gnu23 "-$opt" tests/language/linux_api.c -o "$out/linux_api-$opt"
+            "$out/linux_api-$opt"
+            for source in tests/language/linux_api.c tests/native_object/resolver.c; do
+              build/stage2 --native-object -std=gnu23 "-$opt" "$source" -o "$out/native.o"
+              cc -no-pie "$out/native.o" -o "$out/native"
+              "$out/native"
+            done
+          done
       - name: Test native object interop under Ivy Bridge
         timeout-minutes: 5
         run: |

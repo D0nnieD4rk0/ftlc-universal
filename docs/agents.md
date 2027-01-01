@@ -36,7 +36,7 @@ code can also be the program's own (128 + n for signal n).
 
 1. No prebuilt libraries: `-lz`, `-lssl` and prebuilt `.o` / `.a` / `.so` are errors. Compile the library's
    sources with the program.
-2. `error: FTLC does not support <feature>` (`std::wregex`, OpenMP, shared libraries, `-fsanitize=address`):
+2. `error: FTLC does not support <feature>` (OpenMP, shared libraries, `-fsanitize=address`):
    change the code, do not retry with flags. Named locales and POSIX `std::regex` grammars compile and throw at
    run time.
 3. An unknown `-f` option is an error: drop it.
