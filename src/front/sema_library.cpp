@@ -2272,7 +2272,7 @@ bool Parser::user_formatter(Type* t, Type* ch) {
         return !partial_hidden(ps) && match_partial(td, ps, {{t, 0}, {ch, 0}}, out);
     });
 #else
-        if (match_partial(td, ps, {{t, 0}, {ch, 0}}, out)) return true;
+        if (!partial_hidden(ps) && match_partial(td, ps, {{t, 0}, {ch, 0}}, out)) return true;
     }
     return false;
 #endif
@@ -3480,6 +3480,9 @@ Expr* Parser::visit_call(bool adl, SrcLoc loc) {
 
 Expr* Parser::finish_visit(Type* rt, Vec<Expr*>& args, bool adl, u32 sym, SrcLoc loc) {
     if (adl && adl_adds_own(sym, args)) return nullptr;
+#if !FTLC_CUDA
+    for (usize i = 1; i < args.size(); ++i) complete_lazy(unref(args[i]->ty));
+#endif
     for (usize i = 1; i < args.size(); ++i)
         if (Type* b = variant_base(args[i]->ty)) {
             bool xv = !lvalue_like(args[i]) || args[i]->xvalue;

@@ -582,7 +582,7 @@ DeclSpec Parser::decl_spec() {
             && (peek(2).kind == Tok::RParen || (is_type_start(2) && !starts_with_functional_cast(2))));
     };
     if (!decl_types_lazy_ && !in_type_arg_ && ds.ty && (!lazy_insts_.empty() || !nested_pending_.empty())
-        && !is(Tok::Star) && !is(Tok::Amp) && !is(Tok::AmpAmp) && !function_declarator()) {
+        && !is(Tok::Star) && !is(Tok::Amp) && !is(Tok::AmpAmp) && !function_declarator() && !waits_for_class(ds.ty)) {
         u8 cv = spec_cv_;
         bool c = spec_const_, ck = spec_const_kw_;
         complete_grown(ds.ty);
@@ -7084,6 +7084,10 @@ void Parser::top_level() {
                 auto& v = tu_view_decls_[ns_view_key(cur_ns_)];
                 Pair<u32, u32> at = {static_cast<u32>(tu_count_), read_of_line(peek().loc().line)};
                 if (v.empty() || v.back() != at) v.push_back(at);
+#if !FTLC_CUDA
+                if (!at.second)
+                    if (auto& o = ns_opened_[cur_ns_]; o.first != tu_count_ + 1) o = {tu_count_ + 1, pos_};
+#endif
             }
             if (!accept(Tok::ColonColon)) break;
             inl = accept(Tok::KwInline);

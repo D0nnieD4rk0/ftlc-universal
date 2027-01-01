@@ -1611,7 +1611,7 @@ bool Parser::tuple_like(Type* t, u8 cv) {
         return !partial_hidden(ps) && match_partial(td, ps, {{t, 0}}, out);
     });
 #else
-        if (match_partial(td, ps, {{t, 0}}, out)) return true;
+        if (!partial_hidden(ps) && match_partial(td, ps, {{t, 0}}, out)) return true;
     }
     return false;
 #endif
@@ -2012,9 +2012,9 @@ Stmt* Parser::local_decl() {
             if (init->ty->kind == TypeKind::Array) fatal(loc, "a structured binding of an array cannot be a condition");
             cond_binding_ = hidden;
             if (tuple_like(unref(hidden->ty), hcv)) {
-                if (cond_switch_) fatal(loc, "FTLC does not support a structured binding of a tuple-like class as a switch condition");
-                Expr* test = cast(condition(var_ref(hidden, loc)), bool_type);
-                cond_binding_ = new_temp(bool_type, loc);
+                Expr* test = cond_switch_ ? switch_value(rvalue(var_ref(hidden, loc)), loc)
+                                          : cast(condition(var_ref(hidden, loc)), bool_type);
+                cond_binding_ = new_temp(Types::unqual(test->ty), loc);
                 group->list().push_back(expr_stmt(assign(var_ref(cond_binding_, loc), test), loc));
             }
         }
@@ -4371,23 +4371,7 @@ Stmt* Parser::statement_inner() {
             usize cfrom = pos_, cm = temps_.size();
             Stmt* holder = mk_stmt(StmtKind::If, loc);
             Expr* c = rvalue(condition_or_decl(holder, false, true));
-            Vec<Func*> convs, hiders;
-            if (cxx() && c->ty->is_struct()) conversion_functions(c->ty, convs, hiders);
-            Type* to = nullptr;
-            Func* first = nullptr;
-            for (Func* m : convs) {
-                Type* r = !m->ty ? nullptr : m->ty->base;
-                if (r && r->kind == TypeKind::Ref) r = r->base;
-                if (m->is_explicit || !r || !(r->is_integer() || r->is_enum)) continue;
-                if (!to) to = Types::unqual(r), first = m;
-                else if (Types::unqual(r) != to)
-                    fatal(c->loc, "switch condition of type '{}' converts to both '{}' and '{}': ambiguous",
-                          shown_type(c->ty), shown_type(to), shown_type(Types::unqual(r)));
-            }
-            if (to) {
-                Func* best = unambiguous_conversion(c, to, false);
-                c = rvalue(call_func(best ? best : first, {c}, loc));
-            }
+            c = switch_value(c, loc);
             Type* cty = Types::unqual(c->ty);
             if (!cty->is_integer() && !cty->is_enum && !is_i128(cty) && !in_pattern_ && !is_dependent(cty)
                 && !in_runtime())
@@ -4973,6 +4957,27 @@ bool Parser::declares_condition() const {
         if (t == Tok::Eof || t == Tok::Semi || closes(t)) return false;
     }
     return false;
+}
+
+Expr* Parser::switch_value(Expr* c, SrcLoc loc) {
+    Vec<Func*> convs, hiders;
+    if (cxx() && c->ty->is_struct()) conversion_functions(c->ty, convs, hiders);
+    Type* to = nullptr;
+    Func* first = nullptr;
+    for (Func* m : convs) {
+        Type* r = !m->ty ? nullptr : m->ty->base;
+        if (r && r->kind == TypeKind::Ref) r = r->base;
+        if (m->is_explicit || !r || !(r->is_integer() || r->is_enum)) continue;
+        if (!to) to = Types::unqual(r), first = m;
+        else if (Types::unqual(r) != to)
+            fatal(c->loc, "switch condition of type '{}' converts to both '{}' and '{}': ambiguous",
+                  shown_type(c->ty), shown_type(to), shown_type(Types::unqual(r)));
+    }
+    if (to) {
+        Func* best = unambiguous_conversion(c, to, false);
+        c = rvalue(call_func(best ? best : first, {c}, loc));
+    }
+    return c;
 }
 
 Expr* Parser::condition_or_decl(Stmt* s, bool decl_only, bool is_switch) {

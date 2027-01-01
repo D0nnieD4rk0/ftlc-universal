@@ -1805,6 +1805,16 @@ bool Parser::anon_ns_unseen(u32 id) const {
 }
 
 bool Parser::ns_view_hides(u64 id) const {
+#if !FTLC_CUDA
+    if (any_reads_) return false;
+    if (auto o = ns_opened_.find(u32(id)); o != ns_opened_.end() && o->second.first == tu_count_ + 1
+        && copied_from(pos_) < o->second.second && !instantiating() && !in_runtime() && tu_count_ < parse_setup.unit_reads->size()) {
+        const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];
+        return none_of(tu_view_decls_.find(ns_view_key(id))->second, [&](Pair<u32, u32> at) {
+            return at.second && reads_have(reads, at.second) && (foreign_pos() || read_reached(at.second, true));
+        });
+    }
+#endif
     if (id < ns_view_seen_.size() && ns_view_seen_[id] == tu_count_ + 1) return false;
     view_late_ = false;
 #if FTLC_CUDA
@@ -1835,10 +1845,14 @@ bool Parser::fn_view_hides(Func* f) {
 bool Parser::view_hides(const void* p, bool enums, bool instantiation) const {
     if (in_runtime() || !cxx()) return false;
 #else
+u32 Parser::reading_unit() const {
+    const usize at = copied_from(pos_);
+    if (at >= tu_start_ || unit_has_read_of(toks_[at].line)) return u32(tu_count_);
+    return u32(std::ranges::upper_bound(tu_starts_, at) - tu_starts_.begin());
+}
+
 bool Parser::view_hides(const void* p, bool enums, bool exact) const {
-    if (foreign_pos() || class_inst_depth_ || (fn_ && fn_->inst_depth) || in_runtime() || !cxx()
-        || tu_count_ >= parse_setup.unit_reads->size())
-        return false;
+    if (in_runtime() || !cxx() || tu_count_ >= parse_setup.unit_reads->size()) return false;
 #endif
     const auto& views = enums ? tu_view_enums_ : tu_view_decls_;
     auto it = views.find(p);
@@ -1846,6 +1860,15 @@ bool Parser::view_hides(const void* p, bool enums, bool exact) const {
     return it != views.end() && unseen_here(it->second, instantiation);
 #else
     if (it == views.end()) return false;
+    if (foreign_pos() || instantiating()) {
+        auto seen_by = [&](u32 unit) {
+            return any_of(it->second, [&](Pair<u32, u32> at) {
+                return at.first == unit || (at.second && reads_have((*parse_setup.unit_reads)[unit], at.second));
+            });
+        };
+        const u32 unit = reading_unit();
+        return !seen_by(unit) && !(instantiating() && seen_by(u32(tu_count_)));
+    }
     const Vec<u32>& reads = (*parse_setup.unit_reads)[tu_count_];
     for (usize i = it->second.size(); i--;)
         if (auto [unit, read] = it->second[i]; unit == tu_count_ || (read && reads_have(reads, read) && read_reached(read, exact)))
@@ -2065,6 +2088,12 @@ void Parser::end_translation_unit() {
     }
     tu_enums_.clear();
     tu_unit_defs_built_ = false;
+#if !FTLC_CUDA
+    // Another unit can see other overloads, so it asks its concepts again.
+    for (const String& key : unit_concepts_) concept_cache_.erase(key);
+    unit_concepts_.clear();
+    for (InstHit& h : concept_hits_) h.td = nullptr;
+#endif
     ++tu_count_;
 #if FTLC_CUDA
     if (group_end) group_first_ = u32(tu_count_);

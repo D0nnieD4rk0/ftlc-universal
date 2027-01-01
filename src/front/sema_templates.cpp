@@ -2255,6 +2255,9 @@ void Parser::specialization() {
 #endif
         td->class_inst[key] = st;
         td->pending.erase_value(st);
+#if !FTLC_CUDA
+        if (auto it = lazy_insts_.find(st); it != lazy_insts_.end()) quiet_lazy_ -= it->second.quiet, lazy_insts_.erase(it);
+#endif
         if (td->runtime && !in_runtime()) note_program_spec(td, args.empty() ? nullptr : args[0].ty);
         if (outer) {
             push_scope();
@@ -2601,8 +2604,10 @@ TemplateDef* Parser::var_template_spec(TemplateDef* td) {
         td->args_pos = k + 1;
         for (TemplateDef* p : primary->partials)
             if (member && p->params.empty() && td->params.empty() && (declares || !p->var_init) && same_args_tokens(p, td)) {
-                if (declares) return pos_ = j + 1, primary;
+                if (declares) return p->also_at.push_back(u32(td->pos)), pos_ = j + 1, primary;
                 var_template_body(td, j);
+                td->also_at = std::move(p->also_at);
+                td->also_at.push_back(u32(p->pos));
                 *p = *td;
                 return primary;
             }
@@ -2622,7 +2627,8 @@ TemplateDef* Parser::var_template_spec(TemplateDef* td) {
         if (!again) primary->partials.push_back(td);
 #else
         if (!(tu_main_lines_ && any_of(primary->partials, [&](TemplateDef* p) {
-                return p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td);
+                return p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td)
+                    && repeats_partial(p, td);
             })))
             primary->partials.push_back(td);
 #endif
@@ -3037,6 +3043,9 @@ void Parser::template_decl(TemplateDef* pre) {
                 if (p->pos < tu_start_ && p->params.size() == td->params.size() && same_args_tokens(p, td)
 #endif
                     && (p->body_pos || is(Tok::Semi))) {
+#if !FTLC_CUDA
+                    if (!repeats_partial(p, td)) continue;
+#endif
 #if FTLC_CUDA
                     auto another_version = [&] {
                         if (tu_first_difference(p->body_pos, pos_) != SIZE_MAX)
@@ -3062,7 +3071,7 @@ void Parser::template_decl(TemplateDef* pre) {
 #if FTLC_CUDA
             if ((!p->body_pos || semi) && same_head(p, td, 0)
 #else
-            if (p->params.size() == td->params.size() && (!p->body_pos || semi)
+            if (p->params.size() == td->params.size() && (!p->body_pos || semi) && !own_partial_of_other_unit(p)
 #endif
                 && (same_args_tokens(p, td) || (!p->body_pos && same_args_types(primary, p, td)))) {
                 if (p->body_pos) defined = true;
@@ -3079,6 +3088,12 @@ void Parser::template_decl(TemplateDef* pre) {
         skip_class_def(td);
 #if FTLC_CUDA
         if (other) td->file_own = true, use_partial(primary, td);
+#endif
+#if !FTLC_CUDA
+        if (declared) {
+            td->also_at = std::move((*declared)->also_at);
+            td->also_at.push_back(u32((*declared)->pos));
+        }
 #endif
         if (declared) *declared = td;
         else primary->partials.push_back(td);
@@ -4025,7 +4040,9 @@ bool Parser::earlier_unit_template(const TemplateDef* td) const {
     }
     return true;
 #else
-    return old->ns == td->ns && old->is_alias == td->is_alias && old->is_var == td->is_var && old->pos < tu_start_;
+    if (old->ns != td->ns || old->is_alias != td->is_alias || old->is_var != td->is_var || old->pos >= tu_start_) return false;
+    if (td->is_var) static_cast<TemplateDef*>(e->p)->also_at.push_back(u32(td->pos));
+    return true;
 #endif
 }
 
@@ -6384,22 +6401,42 @@ static const Type* library_arg_type(const TArg& a) {
     return a.ty && (a.ty->kind == TypeKind::Ref || a.ty->kind == TypeKind::Ptr) ? a.ty->base : a.ty;
 }
 
+template <class Pred>
+static bool any_class_arg(const Vec<TArg>& args, Pred pred) {
+    auto fits = [&](const Type* t) { return t && t->is_class() && t->sd && pred(t->sd); };
+    return any_of(args, [&](const TArg& a) {
+        if (a.ty && a.ty->kind == TypeKind::TParam && a.ty->pack) return any_of(a.ty->params, fits);
+        return fits(a.ty);
+    });
+}
+
+// A library instance that was named before a class among its arguments is defined.
+bool Parser::waits_for_class(const Type* t) const {
+    if (t && t->cv) t = t->unq;
+    if (!t || !t->is_struct() || !t->sd || !t->sd->lazy || in_runtime()) return false;
+    auto it = lazy_insts_.find(t);
+    return it != lazy_insts_.end() && it->second.td->runtime && any_class_arg(it->second.args, [&](const StructDef* sd) {
+        return !sd->complete && (!sd->lazy || (sd->tmpl && sd->tmpl->class_fwd && sd->tmpl->partials.empty()));
+    });
+}
+
 bool Parser::lib_instance_waits(const TemplateDef* td, const Vec<TArg>& args) const {
     if (!td->runtime) return false;
     if (td->is_class && !nested_pending_.empty() && any_of(args, [&](const TArg& a) { return waits_for_outer(a.ty); }))
         return true;
     if (in_runtime() && !naming_alias_) return false;
-    if (naming_alias_ && decl_types_lazy_ && defining_.empty() && td->is_class && any_of(args, [](const TArg& a) {
-            return a.ty && a.ty->is_struct() && a.ty->sd && a.ty->sd->user_class;
-        }))
+    if (naming_alias_ && decl_types_lazy_ && defining_.empty() && td->is_class
+        && any_class_arg(args, [](const StructDef* sd) { return sd->user_class || (!sd->complete && !sd->lazy); }))
         return true;
     if (in_runtime()) return false;
     static const u32 il_sym = interner().intern("initializer_list");
-    if (td->is_class && td->name != il_sym && (!lazy_insts_.empty() || !nested_pending_.empty()))
+    if (td->is_class && td->name != il_sym && (!lazy_insts_.empty() || !nested_pending_.empty())) {
+        if (any_class_arg(args, [](const StructDef* sd) { return sd->lazy; })) return true;
         for (const TArg& a : args) {
             const Type* t = library_arg_type(a);
             if (t && t->is_class() && t->sd && t->sd->lazy) return true;
         }
+    }
     if (!in_type_arg_ || defining_.empty()) return false;
     return any_of(args, [&](const TArg& a) {
         auto it = a.ty && a.ty->is_struct() && a.ty->sd && a.ty->sd->lazy ? lazy_insts_.find(a.ty) : lazy_insts_.end();
@@ -6786,13 +6823,11 @@ bool Parser::grows_instance(TemplateDef* td, const Vec<TArg>& args) {
 #if FTLC_CUDA
 #endif
 Type* Parser::instantiate_alias(TemplateDef* td, Vec<TArg> args) {
-#if FTLC_CUDA
     Type* t = expand_alias(td, std::move(args));
     return in_pattern_ && t == void_type && is(Tok::ColonColon) ? dep_type() : t;
 }
 
 Type* Parser::expand_alias(TemplateDef* td, Vec<TArg> args) {
-#endif
     if (stack_low()) stack_overflow(nesting_loc());
     if (sfinae_) {
         if (!softly([&] { return args = template_args(td, std::move(args)), true; })) {
@@ -6802,11 +6837,12 @@ Type* Parser::expand_alias(TemplateDef* td, Vec<TArg> args) {
     } else {
         args = template_args(td, std::move(args));
     }
-#if FTLC_CUDA
     const bool open = in_pattern_
         && (any_of(args, [](const TArg& a) { return !a.ty || is_dependent(a.ty); })
             || (td->owner && is_dependent(td->owner)));
     Override pattern(in_pattern_, open);
+#if !FTLC_CUDA
+    Override tree(tree_mode_, tree_mode_ && open);
 #endif
     if (Type* t = char_string_alias(td, args)) return t;
     if (Type* t = rebind_alias(td, args)) return t;
@@ -9240,7 +9276,9 @@ ConceptDef* Parser::concept_named(u32 sym, usize k) const {
     }
     ConceptDef* best = cd;
     int rank = INT32_MAX;
+    const bool here = parse_setup.exact_reads && tu_count_ < parse_setup.exact_reads->size() && unit_sees(pos_);
     for (ConceptDef* c = cd; c; c = c->other)
+        if (!here || unit_sees(c->expr_pos))
         if (int r = ns_rank(c->ns); r >= 0 && r < rank) best = c, rank = r;
     return best;
 }
@@ -9422,6 +9460,9 @@ bool Parser::eval_concept(ConceptDef* cd, Vec<TArg> args) {
     if (hit.td == td && same_inst_args(hit.args, args)) return hit.b;
     String key = std::to_string(reinterpret_cast<uintptr_t>(td)) + ":" + targ_key(args);
     auto [c, fresh] = concept_cache_.try_emplace(std::move(key), 2);
+#if !FTLC_CUDA
+    if (fresh && tu_main_lines_ && !td->runtime) unit_concepts_.push_back(c->first);
+#endif
     if (!fresh) {
         if (c->second == 2 && !td->runtime) {
             if (sfinae_) sfinae_fail_ = true;
@@ -13547,14 +13588,32 @@ void Parser::add_member_partial(TemplateDef* m, TemplateDef* ps, Type* owner) {
     m->partials.push_back(c);
 }
 
+#if !FTLC_CUDA
+bool Parser::partial_hidden(const TemplateDef* ps) const {
+    if (!tu_main_lines_ || !cxx() || ps->runtime) return false;
+    auto read_here = [&](usize at) {
+        return at < user_start_ || copied_from(at) >= tu_start_ || unit_has_read_of(toks_[at].line);
+    };
+    if (read_here(ps->pos) || any_of(ps->also_at, read_here)) return false;
+    if (ps->has_twin) return true;
+    return !program_end_ && tu_count_ < parse_setup.exact_reads->size() && (in_runtime() || read_here(pos_));
+}
+
+bool Parser::own_partial_of_other_unit(const TemplateDef* ps) const {
+    return partial_hidden(ps) && !read_of_line(toks_[ps->pos].line);
+}
+
+bool Parser::repeats_partial(TemplateDef* ps, const TemplateDef* td) const {
+    if (own_partial_of_other_unit(ps)) return ps->has_twin = true, false;
+    ps->also_at.push_back(u32(td->pos));
+    return true;
+}
+
+#endif
 TemplateDef* Parser::pick_partial(TemplateDef* td, const Vec<TArg>& args, Vec<TArg>& out) {
     Vec<Pair<TemplateDef*, Vec<TArg>>> m;
     for (TemplateDef* ps : td->partials)
-#if FTLC_CUDA
         if (Vec<TArg> o; !partial_hidden(ps) && match_partial(td, ps, args, o)) m.push_back({ps, std::move(o)});
-#else
-        if (Vec<TArg> o; match_partial(td, ps, args, o)) m.push_back({ps, std::move(o)});
-#endif
     if (m.empty()) {
         auto exact = [](const TArg& a) { return a.fn() && a.fn()->is_noexcept && !a.fn_throws; };
         if (none_of(args, exact)) return nullptr;

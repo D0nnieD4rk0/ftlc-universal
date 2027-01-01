@@ -807,6 +807,7 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
     bool hidden = false;
 #else
     const Entry *unnamed = nullptr, *unread = nullptr;
+    bool elsewhere = false;
 #endif
     for (usize i = st.size(); i-- > 0;) {
         if (st[i].depth != 0 || type_lookup_hides(st[i])) continue;
@@ -838,6 +839,10 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
             if (!library) library = &st[i];
 #else
         if (n != ns || (unread && st[i].kind != EntryKind::Type)) continue;
+        if (st.size() > 1 && entry_unread(sym, st[i])) [[unlikely]] {
+            elsewhere = true;
+            continue;
+        }
         if (!unread && view_filter_ && !st[i].rt && (st[i].kind == EntryKind::Func || st[i].kind == EntryKind::Template)
             && fn_name_hidden(sym, st[i])) [[unlikely]] {
             unread = &st[i];
@@ -885,7 +890,9 @@ const Entry* Parser::lookup_in_ns(u32 ns, u32 sym, bool via_using, NsSeen* seen)
     Override wider(view_reach_, Reach(int(view_reach_) + 1));
     return lookup_in(ns, sym, false);
 #else
-    return nullptr;
+    if (!elsewhere) return nullptr;
+    Override any(any_reads_, true);
+    return lookup_in_ns(ns, sym, false, nullptr);
 #endif
 }
 
@@ -918,6 +925,8 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
     int best_rank = 1 << 30;
 #if FTLC_CUDA
     bool hidden = false;
+#else
+    bool elsewhere = false;
 #endif
     bool chain_only = st.size() >= 16 && block_usings_.empty();
     for (u32 a = cur_ns_; chain_only; a = nss_[a].parent) {
@@ -937,12 +946,20 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
         if (view_filter_ && !x.rt && (x.kind == EntryKind::Type || class_template_entry(x)) && view_hides(x.p)) [[unlikely]]
             continue;
 #endif
-        if (view_filter_ && !x.rt && x.kind == EntryKind::Namespace && ns_view_hides(u64(x.value))) [[unlikely]]
+        if (view_filter_ && !x.rt && x.kind == EntryKind::Namespace && ns_view_hides(u64(x.value))) [[unlikely]] {
+#if !FTLC_CUDA
+            elsewhere = true;
+#endif
             continue;
+        }
         if (view_filter_ && !x.rt && anon_ns_hides(x.ns)) [[unlikely]]
             continue;
 #if !FTLC_CUDA
         if (skip && (&x == skip || fn_name_hidden(sym, x))) continue;
+        if (st.size() > 1 && entry_unread(sym, x)) [[unlikely]] {
+            elsewhere = true;
+            continue;
+        }
 #endif
 #if FTLC_CUDA
         if (view_filter_ && entry_hidden(sym, x)) [[unlikely]] {
@@ -980,6 +997,12 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
 #endif
         }
     }
+#if !FTLC_CUDA
+    if (!best && elsewhere) [[unlikely]] {
+        Override any(any_reads_, true);
+        return lookup_ns(st, sym, local, skip);
+    }
+#endif
     if (view_filter_ && !skip && sym < ns_dup_syms_.size() && ns_dup_syms_[sym] && best && best->kind == EntryKind::Namespace
         && !best->rt && ns_view_hides(u64(best->value)))
         if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
@@ -1184,6 +1207,32 @@ void Parser::declare(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc loc) {
     declare_checked(sym, kind, p, value, loc);
 }
 
+#if !FTLC_CUDA
+bool Parser::other_units_name(u32 sym, const Entry& e) const {
+    if (anon_ns_hides(e.ns) || entry_unread(sym, e)) return true;
+    if (e.kind == EntryKind::Namespace) return ns_view_hides(u64(e.value));
+    return (e.kind == EntryKind::Type || class_template_entry(e)) && view_hides(e.p);
+}
+
+bool Parser::entry_unread(u32 sym, const Entry& e) const {
+    if (!e.read || any_reads_ || e.depth != 0 || e.member || in_runtime() || tu_count_ >= parse_setup.unit_reads->size())
+        return false;
+    const auto* td = e.kind == EntryKind::Template ? static_cast<const TemplateDef*>(e.p) : nullptr;
+    const bool named_apart = e.kind == EntryKind::Var || e.kind == EntryKind::EnumConst || (td && (td->is_var || td->is_alias))
+        || (e.kind == EntryKind::Type
+            && (static_cast<const Type*>(e.p)->is_enum || !class_head_name(static_cast<const Type*>(e.p), sym)));
+    if (!named_apart) return false;
+    auto read_by = [&](u32 unit) {
+        const Vec<u32>& reads = (*parse_setup.unit_reads)[unit];
+        return reads_have(reads, e.read) || (td && any_of(td->also_at, [&](u32 at) {
+            const u32 read = read_of_line(toks_[at].line);
+            return read && reads_have(reads, read);
+        }));
+    };
+    return !read_by(reading_unit()) && !(instantiating() && read_by(u32(tu_count_)));
+}
+
+#endif
 bool Parser::class_head_name(const Type* t, u32 sym) const {
     if (t->is_enum) {
         const EnumDef* d = enum_def(t);
@@ -1299,6 +1348,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
 #else
         && !(view_filter_ && !stack.back().rt && (stack.back().kind == EntryKind::Type || class_template_entry(stack.back()))
              && view_hides(stack.back().p))
+        && !entry_unread(sym, stack.back())
 #endif
         && !(
             (kind == EntryKind::Type || kind == EntryKind::Template || kind == EntryKind::EnumConst)
@@ -1394,6 +1444,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
                  in_user_std_}
     );
     if (depth() == 0 && pos_ >= first_pass_end_ && !demand_reading_) stack.back().seq = ++decl_seq_;
+#if !FTLC_CUDA
+    if (view_filter_ && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx())
+        stack.back().read = read_of_line(loc.line ? loc.line : peek().loc().line);
+#endif
     if (unit_langs_) note_lib_entry(sym, stack.back());
     scopes_.back().push_back(sym);
 }
@@ -1475,6 +1529,9 @@ const Entry* Parser::lookup_here(u32 sym) const {
     int best_rank = 1 << 30;
     for (const Entry& x : table_[sym]) {
         if (x.depth != 0 || x.member || type_lookup_hides(x) || (x.seq > at && !x.rt)) continue;
+#if !FTLC_CUDA
+        if (view_filter_ && !x.rt && other_units_name(sym, x)) continue;
+#endif
         if (!x.rt && ns_effective(x.ns) == ns_effective(e->ns)) return nullptr;
         int r = x.rt && !ns_effective(x.ns) ? lib_rank(sym) : ns_rank(x.ns);
         if (r >= 0 && r <= best_rank) best = &x, best_rank = r;
