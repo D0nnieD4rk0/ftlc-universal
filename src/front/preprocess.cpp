@@ -745,6 +745,25 @@ static constexpr HeaderInt gated_header_ints[] = {
         {"SYN_MT_REPORT", 2}, {"SYN_DROPPED", 3}, {"SYN_MAX", 0xF}, {"SYN_CNT", 0x10},
         {"HIDIOCGRAWINFO", 0x80084803, 'L'}, {"HIDIOCGRDESC", 0x90044802, 'L'}, {"HIDIOCGRDESCSIZE", 0x80044801, 'L'},
         {"HID_MAX_DESCRIPTOR_SIZE", 0x1000},
+        {"ADFS_SUPER_MAGIC", 0xADF5}, {"AFFS_SUPER_MAGIC", 0xADFF}, {"AFS_SUPER_MAGIC", 0x5346414F},
+        {"AUTOFS_SUPER_MAGIC", 0x187}, {"CEPH_SUPER_MAGIC", 0xC36400}, {"CODA_SUPER_MAGIC", 0x73757245},
+        {"CRAMFS_MAGIC", 0x28CD3D45}, {"CRAMFS_MAGIC_WEND", 0x453DCD28}, {"SMACK_MAGIC", 0x43415D53},
+        {"ECRYPTFS_SUPER_MAGIC", 0xF15F}, {"EFS_SUPER_MAGIC", 0x414A53}, {"EROFS_SUPER_MAGIC_V1", 0xE0F5E1E2, 'u'},
+        {"XENFS_SUPER_MAGIC", 0xABBA1974, 'u'}, {"NILFS_SUPER_MAGIC", 0x3434}, {"HPFS_SUPER_MAGIC", 0xF995E849, 'u'},
+        {"ISOFS_SUPER_MAGIC", 0x9660}, {"JFFS2_SUPER_MAGIC", 0x72B6}, {"PSTOREFS_MAGIC", 0x6165676C},
+        {"EFIVARFS_MAGIC", 0xDE5E81E4, 'u'}, {"HOSTFS_SUPER_MAGIC", 0xC0FFEE},
+        {"BCACHEFS_SUPER_MAGIC", 0xCA451A4E, 'u'}, {"MINIX_SUPER_MAGIC", 0x137F}, {"MINIX_SUPER_MAGIC2", 0x138F},
+        {"MINIX2_SUPER_MAGIC", 0x2468}, {"MINIX2_SUPER_MAGIC2", 0x2478}, {"MINIX3_SUPER_MAGIC", 0x4D5A},
+        {"NCP_SUPER_MAGIC", 0x564C}, {"OCFS2_SUPER_MAGIC", 0x7461636F}, {"OPENPROM_SUPER_MAGIC", 0x9FA1},
+        {"QNX4_SUPER_MAGIC", 0x2F}, {"QNX6_SUPER_MAGIC", 0x68191122}, {"AFS_FS_MAGIC", 0x6B414653},
+        {"REISERFS_SUPER_MAGIC", 0x52654973}, {"RDTGROUP_SUPER_MAGIC", 0x7655821}, {"STACK_END_MAGIC", 0x57AC6E9D},
+        {"V9FS_MAGIC", 0x1021997}, {"BDEVFS_MAGIC", 0x62646576}, {"DAXFS_MAGIC", 0x64646178},
+        {"BINFMTFS_MAGIC", 0x42494E4D}, {"BINDERFS_SUPER_MAGIC", 0x6C6F6F70}, {"FUTEXFS_SUPER_MAGIC", 0xBAD1DEA},
+        {"USBDEVICE_SUPER_MAGIC", 0x9FA2}, {"MTD_INODE_FS_MAGIC", 0x11307854}, {"ANON_INODE_FS_MAGIC", 0x9041934},
+        {"BTRFS_TEST_MAGIC", 0x73727279}, {"AAFS_MAGIC", 0x5A3C69F0}, {"ZONEFS_MAGIC", 0x5A4F4653},
+        {"UDF_SUPER_MAGIC", 0x15013346}, {"DMA_BUF_MAGIC", 0x444D4142}, {"DEVMEM_MAGIC", 0x454D444D},
+        {"SECRETMEM_MAGIC", 0x5345434D}, {"PID_FS_MAGIC", 0x50494446}, {"RENAME_NOREPLACE", 1}, {"RENAME_EXCHANGE", 2},
+        {"RENAME_WHITEOUT", 4},
         {"BPF_FS_MAGIC", 0xCAFE4A11, 'u'}, {"BTRFS_SUPER_MAGIC", 0x9123683E, 'u'}, {"CGROUP_SUPER_MAGIC", 0x27E0EB},
         {"CGROUP2_SUPER_MAGIC", 0x63677270}, {"CIFS_SUPER_MAGIC", 0xFF534D42, 'u'}, {"DEBUGFS_MAGIC", 0x64626720},
         {"DEVPTS_SUPER_MAGIC", 0x1CD1}, {"EXFAT_SUPER_MAGIC", 0x2011BAB0}, {"EXT2_SUPER_MAGIC", 0xEF53},
@@ -933,7 +952,7 @@ static const char* header_int_gate(const HeaderInt* c) {
     static constexpr const char* netlink
         = " linux/netlink.h linux/rtnetlink.h linux/genetlink.h linux/if_link.h linux/if_addr.h linux/neighbour.h ";
     static constexpr const char* input = " linux/input.h linux/uinput.h linux/joystick.h ";
-    static constexpr Gate gates[] = {{"HID", " linux/hidraw.h "}, {"CAP_", " linux/capability.h sys/capability.h "},
+    static constexpr Gate gates[] = {{"HID", " linux/hidraw.h "}, {"RENAME_", " stdio.h cstdio linux/fs.h "}, {"CAP_", " linux/capability.h sys/capability.h "},
         {"_LINUX_CAP", " linux/capability.h sys/capability.h "}, {"FIEMAP_", " linux/fiemap.h "},
         {"IOCB_", " linux/aio_abi.h "}, {"MPOL_", " linux/mempolicy.h numaif.h "},
         {"ALG_", " linux/if_alg.h "}, {"NT_", " elf.h link.h "}, {"TASKSTATS_", " linux/taskstats.h "}, {"TS_COMM", " linux/taskstats.h "},
@@ -948,7 +967,7 @@ static const char* header_int_gate(const HeaderInt* c) {
     StringView n = c->n;
     for (const Gate& g : gates)
         if (n.starts_with(g.prefix)) return g.headers;
-    return n.ends_with("_MAGIC") ? " linux/magic.h " : " linux/input.h linux/input-event-codes.h linux/uinput.h linux/joystick.h ";
+    return n.contains("_MAGIC") ? " linux/magic.h " : " linux/input.h linux/input-event-codes.h linux/uinput.h linux/joystick.h ";
 }
 const HeaderInt* find_header_int(StringView name) {
     if (name == "CHAR_MIN" || name == "CHAR_MAX") {
