@@ -513,7 +513,7 @@ void fold_unwritten_globals(Module& m) {
     }
     for (usize g = 0; g < n; ++g) {
         const auto& name = m.globals[g].name;
-        if (m.globals[g].imported || name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info"
+        if (m.globals[g].imported || m.globals[g].exported || name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info"
             || name == "__ftl_native_fns")
             written[g] = taken[g] = 1;
         if (glibc_bridge && name == "__ftl_glibc_bridge_dlsym") written[g] = taken[g] = 1;

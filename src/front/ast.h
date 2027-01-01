@@ -468,6 +468,7 @@ struct Var {
     u8 header_static = 0;
     bool header_code_use : 1 = false;
     bool own_name : 1 = false;
+    bool exported : 1 = false;
     bool spec_def = false;
     bool unused_cand = false;
     SrcLoc loc;
@@ -846,6 +847,8 @@ struct Program {
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
     UnorderedSet<const Func*> by_address;
+    Vec<Pair<Func*, u32>> native_exports;
+    UnorderedMap<const void*, u8> visibility;
     Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
     Vec<Pair<Func*, Func*>> callbacks;
 

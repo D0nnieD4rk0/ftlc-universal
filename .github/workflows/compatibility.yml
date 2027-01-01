@@ -236,6 +236,48 @@ jobs:
               -L"$out" -Wl,-rpath,'$ORIGIN' -linterop_shared -o "$out/repacked"
             "${qemu[@]}" "$out/repacked"
           )
+      - name: Build and load shared libraries under Ivy Bridge
+        timeout-minutes: 5
+        run: |
+          export FTLC_JOBS=1
+          qemu=(qemu-x86_64 -cpu IvyBridge,-rdrand,-aes -L /)
+          fixtures=tests/native_object
+          ftlc=build/stage2
+          for opt in O0 O2 O3; do
+            echo "Testing shared libraries at -$opt"
+            out="build/native-object/shared-$opt"
+            mkdir -p "$out"
+            shared() { # name source flags...
+              local name=$1 source=$2; shift 2
+              "${qemu[@]}" "$ftlc" --native-object -shared -march=x86-64 "-$opt" "$@" "$fixtures/$source" -o "$out/$name.o"
+              cc -shared -Wl,-z,text,-z,defs "$out/$name.o" -o "$out/lib$name.so"
+            }
+            shared plain shared_lib.c
+            shared cxx shared_cxx.cpp -std=c++23
+            shared exports shared_exports.c
+            shared environment environment.c
+            cc -O1 -pthread "$fixtures/shared_host.c" -ldl -o "$out/host"
+            "${qemu[@]}" "$out/host" "$out/libplain.so"
+            cc -O1 -pthread "$fixtures/shared_modules.c" -ldl -o "$out/modules"
+            "${qemu[@]}" "$out/modules" "$out/libplain.so" "$out/libcxx.so"
+            "${qemu[@]}" "$ftlc" --native-object -march=x86-64 "-$opt" "$fixtures/shared_modules.c" -o "$out/modules.o"
+            cc -no-pie -pthread "$out/modules.o" -ldl -o "$out/modules-ftlc"
+            "${qemu[@]}" "$out/modules-ftlc" "$out/libplain.so" "$out/libcxx.so"
+            "${qemu[@]}" "$ftlc" --native-object -march=x86-64 "-$opt" -DPROG "$fixtures/environment.c" -o "$out/environment.o"
+            cc -no-pie "$out/environment.o" -ldl -o "$out/environment"
+            "${qemu[@]}" "$out/environment"
+            printf 'int check(void); int main(void) { return check(); }\n' | cc -x c - -L"$out" -lenvironment -Wl,-rpath,'$ORIGIN' -o "$out/environment-host"
+            "${qemu[@]}" "$out/environment-host"
+            cc -fPIE -pie "$fixtures/shared_exports_host.c" -L"$out" -lexports -Wl,-rpath,'$ORIGIN' -o "$out/exports-host"
+            "${qemu[@]}" "$out/exports-host"
+            test "$(nm -D --defined-only "$out/libexports.so" | awk '{print $NF}' | sort | tr '\n' ' ')" = \
+              "api_fn descriptor plain_fn shown where writable zeroed "
+            for run in first again; do
+              FTLC_NOCACHE= FTLC_CACHE_DIR="$PWD/$out/cache" "${qemu[@]}" "$ftlc" --cache --native-object -shared \
+                -march=x86-64 "-$opt" "$fixtures/shared_lib.c" -o "$out/$run.o"
+              cmp "$out/$run.o" "$out/plain.o"
+            done
+          done
       - name: Package compiler and licenses
         run: |
           mkdir -p build/package dist

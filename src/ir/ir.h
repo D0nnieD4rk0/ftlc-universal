@@ -945,7 +945,7 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
-    bool imported = false;
+    bool imported = false, exported = false;
 #if FTLC_CUDA
     bool external = false;
     bool last = false;

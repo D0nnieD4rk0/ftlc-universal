@@ -830,6 +830,7 @@ LexResult::AttrRec Parser::attrs_in(usize from, usize to) const {
         auto take = [](u32& to, u32 v) { to = v ? v : to; };
         take(r.init_prio, it->init_prio), take(r.alias, it->alias), take(r.format, it->format), take(r.msg, it->msg);
         take(r.section, it->section);
+        r.visibility = it->visibility ? it->visibility : r.visibility;
         take(r.init_fn[0], it->init_fn[0]), take(r.init_fn[1], it->init_fn[1]);
     }
     return r;
@@ -857,6 +858,7 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
             if (!cxx()) use(f);
         }
     if (a.alias) alias_of_.push_back({f, a.alias - 1});
+    if (a.visibility) prog_.visibility[f] = a.visibility;
     if (target_has_host_names || native_object)
         for (const LexResult::HostAttr& h : lx_.host_attrs) {
             if (h.at < from || h.at > a.at) continue;

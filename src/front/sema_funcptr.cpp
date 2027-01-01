@@ -173,10 +173,12 @@ i64 Parser::func_id(Func* f, Type* sig) {
         if (auto it = c_view_first_.find(f); it != c_view_first_.end()) f = it->second;
     i64& id = func_ids_[f];
     if (native_object) {
-        if (!id && fn_ && (fn_->declared_inline || fn_->in_class || fn_->constexpr_kind >= 2))
-            inline_addr_owner_.emplace(f, fn_);
-        else if (auto it = inline_addr_owner_.find(f); it != inline_addr_owner_.end() && it->second != fn_)
-            inline_addr_owner_.erase(it);
+        bool in_inline = fn_ && (fn_->declared_inline || fn_->in_class || fn_->constexpr_kind >= 2);
+        if (!id && in_inline) inline_addr_owner_[f] = {fn_};
+        else if (auto it = inline_addr_owner_.find(f); it != inline_addr_owner_.end()) {
+            if (!in_inline) inline_addr_owner_.erase(it);
+            else if (!contains(it->second, fn_)) it->second.push_back(fn_);
+        }
     }
     if (!id) {
 #if FTLC_CUDA
@@ -1838,7 +1840,9 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* 
 }
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc, const Var* skip) {
     Stmt* s = mk_stmt(StmtKind::If, loc);
-    s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
+    if (native_shared)
+        s->expr = rt_call("__ftl_native_host", {var_node(in->params[in->fp_id], long_type, loc)}, loc);
+    else s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
                   int_lit(native_object ? native_fns_end : 0x10000, ulong_type, loc));
     Expr* c = fp_raw_call(raw, in, rt, loc, skip);
     Stmt* r = mk_stmt(StmtKind::Return, loc);
@@ -1861,9 +1865,11 @@ bool Parser::inactive_inline_target(Func* f) const {
     f = same_entity(f);
     if (auto it = c_view_first_.find(f); it != c_view_first_.end()) f = it->second;
     auto it = inline_addr_owner_.find(f);
-    if (it == inline_addr_owner_.end() || it->second->referenced || func_ids_.contains(it->second)) return false;
+    if (it == inline_addr_owner_.end()
+        || any_of(it->second, [&](Func* g) { return g->referenced || func_ids_.contains(g); }))
+        return false;
     while (f->link) f = f->link;
-    return !f->body;
+    return !f->body || !(cxx() || unit_langs_);
 }
 bool Parser::build_fp_wide() {
     if (fp_cast_fns_.empty() && fp_cast_from_.empty()) return false;
@@ -2295,7 +2301,7 @@ bool Parser::build_fn_dispatchers() {
             raw &= ints <= 5 && floats <= 8;
             i64 span = 0;
             for (Func* f : *all) span = max(span, fn_number(func_ids_[f]));
-            table = raw && !info.wrapper && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
+            table = raw && !native_shared && !info.wrapper && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
         }
         d->rare.own().fp_table.clear();
         auto unknown = [](const Func* f) { return !f->body && f->ty->noproto; };
@@ -2403,7 +2409,7 @@ bool Parser::build_fn_dispatchers() {
                     if (p != id) c->args().push_back(var_node(p, p->ty, loc));
                 c->args().push_back(var_node(id, long_type, loc));
                 Stmt* s = mk_stmt(StmtKind::If, loc);
-                s->expr = bin(ExprKind::Ge, int_type, var_node(id, long_type, loc), int_lit(native_fns_end, long_type, loc));
+                s->expr = bin(ExprKind::Ge, int_type, var_node(id, long_type, loc), int_lit(native_shared ? 0x10000 : native_fns_end, long_type, loc));
                 s->body = mk_stmt(StmtKind::Block, loc);
                 if (sret) s->body->list() = {expr_stmt(c, loc), mk_stmt(StmtKind::Return, loc)};
                 else returned(s->body, c);

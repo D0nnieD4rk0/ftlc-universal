@@ -342,6 +342,13 @@ static void lower_native_names(const Program& prog, JitNames& names, const Vec<P
         irf->name = interner().name(f->name);
         names.import(f, irf, s);
     }
+    for (auto [f, label] : prog.native_exports) {
+        HostSignature s = host_signature(f);
+        StringView name = interner().name(label);
+        if (!s.why.empty()) fatal(f->loc, "'{}' is exported: a function that {} is not supported", name, s.why);
+        Function* e = s.plain && !names.enter ? names.irf_of(f) : names.entry(f, s);
+        if (e) names.mod.host_exports.push_back({e, String(name)});
+    }
     Function* none = names.irf_of(prog.native_no_fn);
     for (const Func* f : prog.fn_by_id) {
         while (f && f->link) f = f->link;
@@ -360,6 +367,91 @@ void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const
     for (auto [f, user] : undefined)
         if (prog.by_address.contains(f) && through.insert(f).second) names.by_address(f, irf_of(f));
     if (native_object) lower_native_names(prog, names, undefined);
+}
+
+void lower_shared_addresses(Module& m) {
+    const i64 end = native_fns + fn_pointer(first_fn + i64(m.fn_entries.size())) - fn_pointer(0);
+    auto slot = [&](i64 v) { return v >= native_fns && v < end; };
+    const i64 slots = i64(m.globals.size());
+    Global& g = m.globals.emplace_back();
+    g.name = "__ftl_native_slots", g.size = 8, g.zero = false;
+    g.data.assign(8, 0);
+    for (Global& d : m.globals)
+        for (usize at = 0; !d.zero && at + 8 <= d.data.size(); ++at) {
+            i64 v;
+            std::memcpy(&v, d.data.data() + at, 8);
+            if (!slot(v)) continue;
+            if (d.tls) fatal("'{}': a thread-local that starts as a function's address is not supported in a shared library", d.name);
+            std::memset(d.data.data() + at, 0, 8);
+            d.relocs.push_back({u32(at), -1, i32(slots), v - native_fns});
+            at += 7;
+        }
+    // A program may have its own copy of an exported variable: the code asks the loader where it is.
+    UnorderedMap<i64, i64> address_of;
+    for (usize k = 0, n = m.globals.size(); k < n; ++k)
+        if (m.globals[k].exported) {
+            address_of[i64(k)] = i64(m.globals.size());
+            Global a;
+            a.name = m.globals[k].name, a.size = 8, a.zero = false, a.imported = true;
+            a.data.assign(8, 0);
+            m.globals.push_back(std::move(a));
+        }
+    UnorderedMap<i64, Function*> thread_local_of;
+    for (Function* f : m.funcs)
+        for (Block* b : f->blocks)
+            for (usize k = 0; k < b->insts.size(); ++k) {
+                Inst* i = b->insts[k];
+                auto before = [&] { return IRBuilder(*f).at(b, k); };
+                auto base = [&] {
+                    Inst* a = before().make(Op::GlobalAddr, ptr_ty);
+                    a->imm = slots;
+                    return a;
+                };
+                if (i->op == Op::Const && i->ty == Ty::I64 && slot(i->imm)) {
+                    Inst* at = base();
+                    Inst* off = before().constant(Ty::I64, i->imm - native_fns);
+                    i->op = Op::Add, i->imm = 0;
+                    set_operands(i, {at, off});
+                } else if (i->op == Op::GlobalAddr && i->imm >= 0 && m.globals[i->imm].tls) {
+                    Function*& h = thread_local_of[i->imm];
+                    if (!h) {
+                        h = arena().make<Function>();
+                        h->name = "__ftl_tls." + std::to_string(i->imm);
+                        h->undefined = true, h->ret_ty = ptr_ty;
+                        h->attrs |= FnAttr::Const | FnAttr::NoInline;
+                        m.host_imports[h] = {"tls", std::to_string(i->imm)};
+                    }
+                    i->op = Op::Call, i->imm = 0, i->callee = h;
+                    touch(i);
+                } else if (auto x = i->op == Op::GlobalAddr ? address_of.find(i->imm) : address_of.end(); x != address_of.end()) {
+                    Inst* at = before().make(Op::GlobalAddr, ptr_ty);
+                    at->imm = x->second;
+                    i->op = Op::Load, i->imm = 0, i->mem = ptr_mem_ty;
+                    set_operands(i, {at});
+                } else if (i->op == Op::Switch) {
+                    SwitchTable t = f->switches[i->imm];
+                    bool any = false, others = false;
+                    for (u32 c = t.begin; c < t.end; ++c) {
+                        SwitchCase& sc = f->switch_cases[c];
+                        if (!slot(i64(sc.lo))) {
+                            others = true;
+                            continue;
+                        }
+                        any = true;
+                        sc.lo -= u64(native_fns), sc.hi -= u64(native_fns);
+                    }
+                    if (!any) continue;
+                    Inst *at = base(), *id = i->ops[0];
+                    Inst* v = before().make(Op::Sub, Ty::I64, {id, at});
+                    if (others) {   // std::function has the numbers of classes beside the pointers
+                        Inst* size = before().constant(Ty::I64, end - native_fns);
+                        Inst* own = before().cmp(Op::Ult, v, size);
+                        v = before().select(own, v, id);
+                    }
+                    set_operands(i, {v});
+                }
+            }
+    m.global_uses_ready = false;
 }
 
 }

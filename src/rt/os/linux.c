@@ -1644,6 +1644,7 @@ FILE* __ftl_host_file(FILE* fp) {
   __builtin_unreachable();
 }
 volatile long __ftl_native_fns[2] = {1, 1};
+int __ftl_native_host(long p) { return (unsigned long)(p - __ftl_native_fns[0]) >= (unsigned long)__ftl_native_fns[1]; }
 void __ftl_native_start(void) {
   long at = 0x10000, n = __ftl_native_fns[1], slots = __ftl_native_fns[0];
   if (n == 128 && slots > 1) return;

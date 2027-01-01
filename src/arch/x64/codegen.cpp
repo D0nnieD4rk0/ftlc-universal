@@ -8745,7 +8745,7 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
     if (native_object && f->is_runtime && (f->name == "__ftl_fnptr_raw" || f->name == "__ftl_fnptr_raw_wide")) {
         Asm& a = out.a;
         bool wide = f->name == "__ftl_fnptr_raw_wide";
-        a.alu_ri(Alu::Cmp, RDI, i32(native_fns_end), true);
+        a.alu_ri(Alu::Cmp, RDI, native_shared ? 0x10000 : i32(native_fns_end), true);
         usize bad = a.jcc(CL);
         if (wide) {
             a.push(RBP);
@@ -8831,6 +8831,13 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
         // pthread_create needs a real code address, independent of FTLC function IDs.
         Function* worker = find_function(m, "__ftl_thread_main");
         if (!worker) fatal("missing native thread entry");
+        if (native_shared) {
+            out.a.rip_rel = true;
+            out.a.lea(RAX, Mem{NoReg, NoReg, 1, 0});
+            out.a.rip_rel = false;
+            out.asm_calls.push_back({u32(out.a.last_abs_disp), RelocKind::CallRel32, false, -1, 0, worker});
+            return out.a.ret();
+        }
         out.a.mov_r_i32(RAX, 0);
         out.asm_calls.push_back({u32(out.a.pos() - 4), RelocKind::FuncAbs32, false, -1, 0, worker});
         return out.a.ret();
@@ -9090,12 +9097,22 @@ static void emit_start(Image& img, const Module& m, bool stack_protector) {
     if (native_object) {
         // The system CRT calls main(argc, argv, envp) with libc TLS already set up.
         img.a.push(RBP);
+        // The host's setenv may have moved environ by now. The auxiliary vector follows the one argv has.
+        if (native_shared) img.a.lea(RDX, Mem{RSI, RDI, 8, 8});
         for (usize g = 0; g < m.globals.size(); ++g)
             if (!m.globals[g].imported && (m.globals[g].name == "environ" || m.globals[g].name == "__ftl_envp")) {
+                img.a.rip_rel = native_shared;
                 img.a.mov_mr(Mem{NoReg, NoReg, 1, 0}, RDX, 8);
-                img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false});
+                img.a.rip_rel = false;
+                img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false, false, false, false, false, native_shared});
             }
         img.add_call(img.a.call(), m.main);
+        if (native_shared) {
+            img.a.pop(RBP);
+            img.a.ret();
+            img.link.fini = u32(img.a.pos());
+            return img.add_call(img.a.jmp(), find_function(m, "__ftl_native_fini"));
+        }
         img.a.mov_rr(RDI, RAX, false);
         img.add_call(img.a.call(), exit_fn);
         return img.a.ud2();
@@ -9315,7 +9332,7 @@ Hash128 code_key_t(const Function& f, const Module& m, const CodegenOptions& o, 
     static thread_local KeyWords h;
     h.w.clear();
     h.field("ftlc function code 7").field(salt);
-    if (native_object) h.field("native object");
+    if (native_object) h.field(native_shared ? "native shared object" : "native object");
     key_u64(h, (o.isa & (Avx | Bmi | Bmi2 | Lzcnt)) | prefetchw_bit(m, f));
     key_u64(h, u64(o.optimize) | u64(o.stack_protector) << 5 | u64(o.frame_pointer) << 9 | u64(o.pie) << 10);
     key_u64(h, u64(m.avx2) | u64(m.zmm) << 1 | u64(m.popcnt) << 2 | u64(m.fma) << 3 | u64(m.avx512) << 4
@@ -9941,7 +9958,7 @@ void Executable::write(const char* path) {
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
 #endif
-    if (img.link.pie) emit_relocate(img);
+    if (img.link.pie && !native_object) emit_relocate(img);
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);
 }

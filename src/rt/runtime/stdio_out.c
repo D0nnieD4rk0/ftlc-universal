@@ -246,6 +246,17 @@ void __ftl_exit(int code) {
 #endif
   __builtin_syscall(__FTL_NR_exit_group, code);
 }
+#if defined(__linux__) && defined(__x86_64__)
+void __ftl_native_fini(void) {
+  if (__ftl_statics_hook) {
+    __ftl_statics_hook();
+    __ftl_statics_hook = 0;
+  }
+  if (__ftl_atexit_hook) __ftl_atexit_hook();
+  if (__ftl_fflush_hook) __ftl_fflush_hook();
+  __ftl_flush();
+}
+#endif
 void exit(int code) {
   if (__builtin_ftl_glibc_bridge()) __builtin_ftl_glibc_bridge_exit(code);
   __ftl_exit(code);

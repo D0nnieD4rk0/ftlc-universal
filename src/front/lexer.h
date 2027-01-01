@@ -235,6 +235,7 @@ struct LexResult {
         u32 at = 0;
         u16 fn = 0;
         bool cls = false;
+        u8 visibility = 0;   // of a shared library: 1 hidden, 2 default
         u32 align = 0;
         u32 init_prio = 0;
         u32 alias = 0;

@@ -141,7 +141,7 @@ inline u64 windows_stack_reserve = 8 << 20;
 struct LinkImage {
     u8* code = nullptr;
     usize code_size = 0;
-    u32 code_align = 16, entry = 0;
+    u32 code_align = 16, entry = 0, fini = 0;
     Vec<Reloc> relocs;
     i32 tcb = -1;
     bool debug = false;

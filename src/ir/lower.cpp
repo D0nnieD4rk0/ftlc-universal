@@ -409,7 +409,7 @@ class Lowerer {
             gl.align = max<u32>(max<u32>(g->ty->align, g->align), by_size);
             gl.zero = g->crelocs().empty()
                 && (!g->has_init || std::all_of(gl.data.begin(), gl.data.end(), [](u8 b) { return b == 0; }));
-            gl.tls = g->tls;
+            gl.tls = g->tls, gl.exported = g->exported;
 #if FTLC_CUDA
             const bool device_const = Cuda::on() && cuda_global(prog, g, gl);
 #endif
@@ -570,6 +570,7 @@ class Lowerer {
         mod.gnu_vectors = prog.gnu_vectors;
         if (opts.reached)
             for (const LowerShared::NodeInfo& n : sh.node) opts.reached->insert(n.f);
+        if (native_shared) lower_shared_addresses(mod);
         return std::move(mod);
     }
 
@@ -648,6 +649,12 @@ class Lowerer {
         }
         auto scan = [&](const auto& data) {
             for (usize at = 0; at + 4 <= data.size() && !ids.empty(); ++at) {
+                if (native_shared) {
+                    i64 p = 0;
+                    std::memcpy(&p, data.data() + at, min<usize>(8, data.size() - at));
+                    taken(p);
+                    continue;
+                }
                 u32 v;
                 std::memcpy(&v, data.data() + at, 4);
                 taken(i64(v));

@@ -4,8 +4,18 @@ namespace Ftl::Backend {
 
 // Whole-program ELF object. Keep FTLC's runtime private to avoid interposing on libc.
 static void write_native_object(const char* path, const LinkImage& img, const IR::Module& m,
-                                const Vec<u8>& live, const Vec<u8>& strings, const Vec<u8>& ro_glob) {
-    enum : u16 { Null, Text, Rodata, Data, Tdata, Bss, TextRel, RoRel, DataRel, TlsRel, Symbols, Names, Stack, Count };
+                                Vec<u8> live, const Vec<u8>& strings, const Vec<u8>& ro_glob) {
+    enum : u16 { Null, Text, Rodata, Data, Tdata, Bss, TextRel, RoRel, DataRel, TlsRel, Symbols, Names, Stack,
+                 Init, Fini, InitRel, FiniRel, Count };
+    // lower_shared_addresses: a function that gives the address of a thread-local.
+    auto tls_of = [&](const IR::Function* f) {
+        auto it = native_shared && f->undefined ? m.host_imports.find(f) : m.host_imports.end();
+        return it != m.host_imports.end() && it->second.first == "tls" ? std::stoi(it->second.second) : -1;
+    };
+    for (const Reloc& r : img.relocs)
+        if (r.kind == RelocKind::CallRel32 || r.kind == RelocKind::CallRel32Off)
+            if (i32 g = tls_of(r.func); g >= 0) live[g] = 1;
+    String text(reinterpret_cast<const char*>(img.code), img.code_size);
     Elf64_Shdr sh[Count] = {};
     String names(1, 0);
     auto name = [&](StringView s) {
@@ -18,7 +28,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
     for (u16 k = Text; k <= Bss; ++k) symbols.push_back({0, STT_SECTION, 0, k, 0, 0});
     // LLD calculates TPOFF32 from a TLS symbol.
     symbols[Tdata] = {name(".Lftlc_tls"), STT_TLS, 0, Tdata, 0, 0};
-    symbols.push_back({name("main"), ELF64_ST_INFO(STB_GLOBAL, STT_FUNC), 0, Text, 0, 0});
+    if (!native_shared) symbols.push_back({name("main"), ELF64_ST_INFO(STB_GLOBAL, STT_FUNC), 0, Text, 0, 0});
 
     for (const auto& [fn, label] : m.host_exports) {
         if (fn->text_pos < 0) fatal("missing native export '{}'", label);
@@ -42,7 +52,8 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         if (!live[i]) continue;
         const auto& g = m.globals[i];
         if (i32(i) == img.tcb) fatal("unexpected private thread control block in native object");
-        u32 k = g.tls ? Tdata : g.zero ? Bss : ro_glob[i] ? Rodata : Data;
+        if (native_shared && g.name == "__ftl_native_slots") continue;
+        u32 k = g.tls ? Tdata : g.zero ? Bss : ro_glob[i] && (!native_shared || g.relocs.empty()) ? Rodata : Data;
         u64 size = k == Bss ? sh[Bss].sh_size : bytes[k].size();
         u64 off = (size + g.align - 1) & ~u64(g.align - 1);
         globals[i] = {k, i64(off)};
@@ -55,16 +66,33 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         }
     }
     symbols[Tdata].st_size = bytes[Tdata].size();
-    const u64 slots = bytes[Rodata].size(), slots_size = u64(fn_pointer(first_fn + i64(m.fn_entries.size())) - native_fns);
-    bytes[Rodata].resize(slots + slots_size, 0xCC);
+    const u64 slots_size = u64(fn_pointer(first_fn + i64(m.fn_entries.size())) - native_fns);
+    if (native_shared) text.resize((text.size() + 15) & ~usize(15), char(0xCC));
+    const u32 slots_in = native_shared ? Text : Rodata;
+    const u64 slots = native_shared ? text.size() : bytes[Rodata].size();
+    if (native_shared) text.resize(slots + slots_size, char(0xCC));
+    else bytes[Rodata].resize(slots + slots_size, 0xCC);
+    for (usize i = 0; i < live.size(); ++i)
+        if (native_shared && live[i] && m.globals[i].name == "__ftl_native_slots") globals[i] = {Text, i64(slots)};
     auto fix = [&](u32 k, u64 at, u32 type, Address a, i64 addend) {
         rel[k].push_back({at, (u64(a.symbol) << 32) | type, a.offset + addend});
     };
-    constexpr u32 abs64 = 1, pc32 = 2, plt32 = 4, abs32 = 11, tpoff32 = 23;
+    constexpr u32 abs64 = 1, pc32 = 2, plt32 = 4, abs32 = 11, tlsgd = 19, tpoff32 = 23;
     // An imported object's own global holds its address, for the code. Another global's initializer names the object.
     Vec<Address> named = globals;
+    UnorderedMap<StringView, u32> exported;
+    for (usize i = 0; i < live.size(); ++i)
+        if (live[i] && m.globals[i].exported) {
+            named[i] = {exported[m.globals[i].name] = u32(symbols.size()), 0};
+            symbols.push_back({name(m.globals[i].name), ELF64_ST_INFO(STB_GLOBAL, 1), 0, u16(globals[i].symbol),
+                               u64(globals[i].offset), m.globals[i].size});
+        }
     for (usize i = 0; i < live.size(); ++i) {
         if (!live[i] || !m.globals[i].imported) continue;
+        if (auto it = exported.find(m.globals[i].name); it != exported.end()) {
+            fix(globals[i].symbol, u64(globals[i].offset), abs64, {it->second, 0}, 0);
+            continue;
+        }
         named[i] = {u32(symbols.size()), 0};
         symbols.push_back({name(m.globals[i].name), ELF64_ST_INFO(STB_GLOBAL, STT_NOTYPE), 0, SHN_UNDEF, 0, 0});
         fix(globals[i].symbol, u64(globals[i].offset), abs64, named[i], 0);
@@ -81,6 +109,11 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         if (!f || f->text_pos < 0) fatal("internal: no entry for a function pointer in a native object");
         const i64 slot = fn_pointer(first_fn + i64(k));
         const u64 at = slots + u64(slot - native_fns);
+        if (native_shared) {
+            const i32 d = i32(f->text_pos - i64(at + 5));
+            text[at] = char(0xE9), std::memcpy(text.data() + at + 1, &d, 4);
+            continue;
+        }
         bytes[Rodata][at] = 0xE9;
         fix(Rodata, at + 1, abs32, {Text, f->text_pos}, -(slot + 5));
     }
@@ -88,24 +121,44 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         if (live[i] && m.globals[i].name == "__ftl_native_fns") {
             if (globals[i].symbol != Data || m.globals[i].data.size() != 16)
                 fatal("invalid native callback table descriptor");
-            fix(Data, u64(globals[i].offset), abs64, {Rodata, i64(slots)}, 0);
+            fix(Data, u64(globals[i].offset), abs64, {slots_in, i64(slots)}, 0);
             std::memcpy(bytes[Data].data() + globals[i].offset + 8, &slots_size, 8);
         }
     UnorderedMap<String, u32> imports;
+    UnorderedMap<i32, i64> tls_at;
+    auto import = [&](const String& label) {
+        auto [pos, fresh] = imports.emplace(label, u32(symbols.size()));
+        if (fresh) symbols.push_back({name(pos->first), ELF64_ST_INFO(STB_GLOBAL, STT_FUNC), 0, SHN_UNDEF, 0, 0});
+        return pos->second;
+    };
+    // The linker knows this form of a call to __tls_get_addr.
+    auto tls_address = [&](i32 g) {
+        auto [it, fresh] = tls_at.try_emplace(g, i64(text.size()));
+        if (fresh) {
+            text += StringView("\x48\x83\xEC\x08\x66\x48\x8D\x3D\0\0\0\0\x66\x66\x48\xE8\0\0\0\0\x48\x83\xC4\x08\x48\x05", 26);
+            const i32 off = i32(globals[g].offset);
+            text.append(reinterpret_cast<const char*>(&off), 4);
+            text += char(0xC3);
+            fix(Text, u64(it->second) + 8, tlsgd, {Tdata, 0}, -4);
+            fix(Text, u64(it->second) + 16, plt32, {import("__tls_get_addr"), 0}, -4);
+        }
+        return it->second;
+    };
     for (const Reloc& r : img.relocs) {
         switch (r.kind) {
         case RelocKind::CallRel32: case RelocKind::CallRel32Off:
-            if (r.func->undefined) {
+            if (i32 g = tls_of(r.func); g >= 0) {
+                const i32 d = i32(tls_address(g) - i64(r.at + 4));
+                std::memcpy(text.data() + r.at, &d, 4);
+            } else if (r.func->undefined) {
                 auto it = m.host_imports.find(r.func);
                 if (it == m.host_imports.end()) fatal("missing native import for '{}'", r.func->name);
-                auto [pos, fresh] = imports.emplace(it->second.second, u32(symbols.size()));
-                if (fresh) symbols.push_back({name(pos->first), ELF64_ST_INFO(STB_GLOBAL, STT_FUNC), 0, SHN_UNDEF, 0, 0});
-                fix(Text, r.at, plt32, {pos->second, 0}, r.addend - 4);
+                fix(Text, r.at, plt32, {import(it->second.second), 0}, r.addend - 4);
             } else {
                 i64 displacement = r.func->text_pos + r.addend - (r.at + 4);
                 if (r.func->text_pos < 0 || i32(displacement) != displacement) fatal("invalid native call target");
                 i32 d = i32(displacement);
-                std::memcpy(img.code + r.at, &d, 4);
+                std::memcpy(text.data() + r.at, &d, 4);
             }
             break;
         case RelocKind::FuncAbs32: case RelocKind::TableAbs32: {
@@ -114,13 +167,28 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             fix(Text, r.at, abs32, {Text, off}, 0);
             break;
         }
-        case RelocKind::TpOff32: fix(Text, r.at, tpoff32, globals[r.index], r.addend); break;
-        case RelocKind::Abs32Code: fix(Text, r.at, abs32, {Text, 0}, r.addend); break;
+        case RelocKind::TpOff32:
+            if (native_shared) fatal("unsupported thread-local access in a shared library");
+            fix(Text, r.at, tpoff32, globals[r.index], r.addend); break;
+        case RelocKind::Abs32Code:
+            if (native_shared) fatal("an asm block uses the absolute address of a label, which a shared library does not allow");
+            fix(Text, r.at, abs32, {Text, 0}, r.addend); break;
         case RelocKind::Abs32: case RelocKind::Rel32: {
             bool pc = r.kind == RelocKind::Rel32;
+            if (native_shared && !pc) fatal("unsupported absolute address in a shared library");
             fix(Text, r.at, pc ? pc32 : abs32, r.is_string ? literals[r.index] : globals[r.index], r.addend - (pc ? 4 : 0));
             break;
         }
+        // The base that several symbols share is the start of .text here.
+        case RelocKind::ImageMark: {
+            if (ImageMark(r.index) != ImageMark::Base) fatal("unsupported image address in native object");
+            const i32 d = -i32(r.at + 4);
+            std::memcpy(text.data() + r.at, &d, 4);
+            break;
+        }
+        case RelocKind::ImageOff32:
+            fix(Text, r.at, pc32, r.is_string ? literals[r.index] : globals[r.index], r.addend + i64(r.at));
+            break;
         default: fatal("unsupported relocation in native object");
         }
     }
@@ -136,7 +204,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         s.sh_offset = out.size(); s.sh_size = n;
         if (p && n) out.append(static_cast<const char*>(p), n);
     };
-    section(Text, ".text", SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR, img.code_align, img.code, img.code_size);
+    section(Text, ".text", SHT_PROGBITS, SHF_ALLOC|SHF_EXECINSTR, max(img.code_align, 16u), text.data(), text.size());
     section(Rodata, ".rodata", SHT_PROGBITS, SHF_ALLOC, sh[Rodata].sh_addralign, bytes[Rodata].data(), bytes[Rodata].size());
     section(Data, ".data", SHT_PROGBITS, SHF_ALLOC|SHF_WRITE, sh[Data].sh_addralign, bytes[Data].data(), bytes[Data].size());
     constexpr u64 tls = 0x400; // SHF_TLS
@@ -147,6 +215,16 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         u16 j = TextRel + k - Text;
         section(j, labels[k], SHT_RELA, 0, 8, rel[k].data(), rel[k].size()*sizeof(Elf64_Rela));
         sh[j].sh_link = Symbols; sh[j].sh_info = k; sh[j].sh_entsize = sizeof(Elf64_Rela);
+    }
+    const Elf64_Rela init = {0, (u64(Text) << 32) | abs64, 0}, fini = {0, (u64(Text) << 32) | abs64, img.fini};
+    if (native_shared) {
+        static constexpr u64 zero = 0;
+        section(Init, ".init_array", 14, SHF_ALLOC|SHF_WRITE, 8, &zero, 8);
+        section(Fini, ".fini_array", 15, SHF_ALLOC|SHF_WRITE, 8, &zero, 8);
+        section(InitRel, ".rela.init_array", SHT_RELA, 0, 8, &init, sizeof init);
+        section(FiniRel, ".rela.fini_array", SHT_RELA, 0, 8, &fini, sizeof fini);
+        for (u16 k : {InitRel, FiniRel})
+            sh[k].sh_link = Symbols, sh[k].sh_info = k - 2, sh[k].sh_entsize = sizeof(Elf64_Rela);
     }
     section(Symbols, ".symtab", SHT_SYMTAB, 0, 8, symbols.data(), symbols.size()*sizeof(Elf64_Sym));
     sh[Symbols].sh_link = Names; sh[Symbols].sh_info = Bss + 1; sh[Symbols].sh_entsize = sizeof(Elf64_Sym);

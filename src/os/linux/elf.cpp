@@ -231,6 +231,8 @@ struct SymbolData {
             work.push_back(r.index);
         }
     }
+    for (usize i = 0; native_shared && i < m.globals.size(); ++i)
+        if (m.globals[i].exported && !glob_live[i]) glob_live[i] = 1, work.push_back(i32(i));
     while (!work.empty()) {
         i32 g = take_back(work);
         for (auto& r : m.globals[g].relocs) {

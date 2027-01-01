@@ -4104,7 +4104,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<FpCand> fp_cands_;
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
-    UnorderedMap<Func*, Func*> inline_addr_owner_;
+    UnorderedMap<Func*, Vec<Func*>> inline_addr_owner_;   // what only inline functions take the address of
 #if !FTLC_CUDA
     Vec<Func*> func_by_id_;
 #endif

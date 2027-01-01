@@ -9064,6 +9064,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
         g->tls = ds.is_tls;
         g->is_const = cxx() ? decl_const(ty, ds) : c_const;
         g->own_name = !in_runtime() && (decl_internal_ || (cur_ns_ && !user_extern_c_));
+        g->exported = native_shared && !in_runtime();
         g->data().assign(ty->size, 0);
         declare(name, EntryKind::Var, g, 0, loc);
         prog_.globals.push_back(g);
@@ -9194,6 +9195,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
     g->align = u16(max<u32>(g->align, ds.align));
     if (lx_.sections) [[unlikely]]
         add_section(g, var_attrs_->section);
+        if (var_attrs_->visibility) prog_.visibility[g] = var_attrs_->visibility;
     if (ds.is_constinit) constinit_vars_.insert(g);
     if (!ds.is_extern || init || paren) g->undefined = g->weak_undef = false;
     else if (fresh && (!in_runtime() || interner().name(name).starts_with("__ftl_libc_"))) (weak_definition() || pragma_weak(name) ? g->weak_undef : g->undefined) = true;

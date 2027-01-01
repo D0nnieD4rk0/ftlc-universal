@@ -166,7 +166,7 @@ Program Parser::run() {
     prog_.roots.push_back(rt(HookId::rt_exit));
     Func* native_start = nullptr;
     if (native_object) {
-        prog_.roots.push_back(native_start = rt("__ftl_native_start"));
+        prog_.roots.push_back(native_start = rt(native_shared ? "__ftl_native_fini" : "__ftl_native_start"));
         prog_.roots.push_back(prog_.native_no_fn = rt("__ftl_native_no_fn"));
     }
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
@@ -235,6 +235,12 @@ Program Parser::run() {
     }
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (native_shared) {
+        if (prog_.main) fatal(prog_.main->loc, "a shared library cannot define 'main'");
+        // What runs when the library is loaded: the static initializers go before its body, as in a program.
+        prog_.main = internal_func(interner().intern("main"), int_type, {});
+        prog_.main->body = block_of({return_of(int_lit(0, int_type), {})}, {});
+    }
     if (Func* m = prog_.main; m && (unit_langs_ ? m->c_linkage != 1 : cxx()) && !m->cls && !m->ns
         && m->ty->base->kind != TypeKind::Int)
         fatal(m->loc, "'main' must return 'int'");
@@ -343,7 +349,7 @@ Program Parser::run() {
     }
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
-    if (native_start && prog_.main) {
+    if (native_start && prog_.main && !native_shared) {
         SrcLoc loc = prog_.main->loc;
         prog_.main->body = block_of({expr_stmt(call(native_start, {}, loc), loc), prog_.main->body}, loc);
     }
@@ -364,19 +370,22 @@ Program Parser::run() {
 #endif
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
     if (native_object) {
-        if (fn_pointer(prog_.fn_ids + 1) > native_fns_end)
+        if (8 * (prog_.fn_ids + 1) > native_fns_size)
             fatal("--native-object: the program takes the address of more than {} functions",
-                  fn_number(native_fns_end) - first_func_id);
+                  native_fns_size / 8 - first_func_id);
         for (Func* f : func_by_id_) {
             Func* t = f;
             while (t->link) t = t->link;
             if ((t->cls && !t->is_static) || (t->runtime && !t->c_runtime) || t->dispatcher) continue;
             bool c_name = t->extern_c || t->c_linkage == 1 || !(cxx() || unit_langs_);
-            if (t->body || (c_name && !t->runtime && !t->ty->variadic && !(t->attrs & FnAttr::Weak)
-                            && !inactive_inline_target(f)))
+            if (!inactive_inline_target(f)
+                && (t->body || (c_name && !t->runtime && !t->ty->variadic && !(t->attrs & FnAttr::Weak))))
                 prog_.roots.push_back(t);
         }
     }
+    if (native_object)
+        for (Var* g : prog_.globals)
+            if (!g->own_name && interner().name(g->name) == "environ") g->undefined = true;   // the host's
     prog_.first_fn_id = first_func_id;
     prog_.fn_by_id = func_by_id_;
 #if FTLC_CUDA
@@ -543,6 +552,13 @@ static void host_name_attr(const LexResult& lx, usize i, StringView a, u32* host
     if (i + 2 < t.size() && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::StrLit)
         for (int k = 0; k < 3; ++k)
             if (a == host_name_attrs[k]) host[k] = interner().intern(lx.strings[t[i + 2].str]) + 1;
+}
+static void visibility_attr(const LexResult& lx, usize i, StringView a, u8& to) {
+    const Vec<Token>& t = lx.tokens;
+    if (!native_shared || a != "visibility" || i + 2 >= t.size() || t[i + 1].kind != Tok::LParen || t[i + 2].kind != Tok::StrLit)
+        return;
+    StringView v = lx.strings[t[i + 2].str];
+    to = v == "hidden" || v == "internal" ? 1 : 2;
 }
 static u16 fn_attr_bit(StringView n) {
     n = attr_plain_name(n);
@@ -1172,6 +1188,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             u32 init_fn[2] = {};
             u32 alias_of = 0, section = 0;
             u32 host[3] = {};
+            u8 visibility = 0;
             u32 init_prio = 0;
             int d = 0;
             do {
@@ -1235,6 +1252,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
                     if (target_has_host_names || native_object) host_name_attr(lx, i, a, host);
+                    visibility_attr(lx, i, a, visibility);
                     if (a == "init_priority" && i + 3 < t.size()
                         && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::IntLit && t[i + 3].kind == Tok::RParen) {
                         check_init_priority(t[i + 2]);
@@ -1345,8 +1363,9 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             }
             if (!class_head
                 && (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull
-                    || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2])) {
+                    || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2] || visibility)) {
                 rec.at = u32(w);
+                rec.visibility = visibility;
                 lx.attrs.push_back(rec);
                 lx.sections |= rec.section != 0;
                 if (host[0] || host[1] || host[2]) lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2]}});
@@ -1517,6 +1536,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 String msg;
                 u32 alias_of = 0, section = 0;
                 u32 host[3] = {};
+                u8 visibility = 0;
                 u32 hint = 0;
                 for (usize k = i + 2, d = 0; k < j; d += nesting(t[k++].kind)) {
                     if (d) continue;
@@ -1571,6 +1591,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                         if (is_noreturn_attr(a)) fattrs |= FnAttr::NoReturn;
                         if (target_has_host_names || native_object)
                             if (!(w > from && t[w - 1].kind == Tok::RParen)) host_name_attr(lx, k, a, host);
+                        visibility_attr(lx, k, a, visibility);
                     }
                 }
                 if (!cleanup_fn.empty()) place_cleanup(cleanup_at, cleanup_fn, j + 2);
@@ -1635,8 +1656,9 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     place_aligned(gnu, align_arg, false, i, rec.align);
                 }
                 if (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || init_fn[0] || init_fn[1]
-                    || host[0] || host[1] || host[2]) {
+                    || host[0] || host[1] || host[2] || visibility) {
                     rec.at = u32(w);
+                    rec.visibility = visibility;
                     lx.attrs.push_back(rec);
                     lx.sections |= rec.section != 0;
                     if (host[0] || host[1] || host[2]) lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2]}});

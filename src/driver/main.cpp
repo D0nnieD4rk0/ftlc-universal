@@ -297,7 +297,7 @@ struct Options {
     bool strip = false;
     bool c_before_c23 = false;
     bool gnu89_inline = false;
-    bool native_object = false;
+    bool native_object = false, native_shared = false, hide_symbols = false;
     bool no_stdinc = false;
     bool compile_only = false;
     bool syntax_only = false;
@@ -579,6 +579,7 @@ String target_topic() {
                                        : "\tthe engine needs simd128 and (-O3) tail calls\n"));
     if (Ftl::target_is_x64 && Ftl::target_os_linux)
         t += "--native-object\twrite a whole-program ELF object for cc -no-pie\n"
+             "--native-object -shared\twrite a whole-library ELF object for cc -shared\n"
              "-Wl,--export=<name>\texport a C-linkage function from a native object\n";
     if (Ftl::target_has_glibc_bridge)
         t += "-fdlopen\tstart through glibc's loader, so that dlopen works\n"
@@ -1000,7 +1001,7 @@ Options parse_args(int argc, char** argv) {
     String forced_includes;
 #endif
     bool ssp_given = false;
-    String pie_flag, static_flag;
+    String pie_flag, static_flag, shared_flag;
     String pic_option;
     bool trapv = false;
     i64 cxx_year = 0;
@@ -1067,6 +1068,7 @@ Options parse_args(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
         else if (a == "--native-object" && Ftl::target_is_x64 && Ftl::target_os_linux) o.native_object = true;
+        else if (a.starts_with("-fvisibility=")) o.hide_symbols = a == "-fvisibility=hidden" || a == "-fvisibility=internal";
         else if (a == "-c") o.compile_only = true;
 #if FTLC_CUDA
         else if (cuda.option(o, a, i, argc, argv, note_no_effect)) continue;
@@ -1148,7 +1150,7 @@ Options parse_args(int argc, char** argv) {
                 if (Ftl::target_can_pie && (flag == "-no-pie" || flag == "--no-pie")) o.link.pie = false;
                 if (flag == "-shared" || flag == "--shared" || flag == "-Bshareable")
 #endif
-                    option_error("'%s': FTLC does not build shared libraries (it writes executables only)", a.c_str());
+                    shared_flag = a;
 #if FTLC_CUDA
                 else if (cuda_link && !nvcc_link_word(flag))
                     option_error("'%s': unsupported linker option '%s'", a.c_str(), String(flag).c_str());
@@ -1472,9 +1474,7 @@ Options parse_args(int argc, char** argv) {
 #endif
         else if (a == "--param" && i + 1 < argc) ++i;
         else if (a.starts_with("--param=")) continue;
-        else if (a == "-shared")
-            option_error("'%s': FTLC does not build shared libraries (it writes executables only)",
-                         a.c_str());
+        else if (a == "-shared") shared_flag = a;
         else if (a == "-pg" || a == "--coverage")
             option_error("'%s': FTLC does not support profiling or coverage",
                        a.c_str());
@@ -1545,6 +1545,10 @@ Options parse_args(int argc, char** argv) {
     if (o.inputs.empty()) usage("no input files", nullptr, true);
     if (Ftl::target_os_unix && !o.native_object && !o.exports.empty())
         option_error("-Wl,--export=NAME requires --native-object or a WebAssembly target");
+    o.native_shared = o.native_object && !shared_flag.empty();
+    if (!shared_flag.empty() && !o.native_object)
+        option_error("'%s': FTLC does not build shared libraries (it writes executables only)%s", shared_flag.c_str(),
+                     Ftl::target_is_x64 && Ftl::target_os_linux ? "; --native-object -shared writes an object for cc -shared" : "");
     if (o.native_object && o.link.pie) option_error("--native-object requires linking with cc -no-pie");
     if (o.native_object && o.link.glibc_bridge)
         option_error("--native-object and -fdlopen exclude each other: a native object already reaches the host's dlopen");
@@ -2283,6 +2287,8 @@ void code_flags(const Options& opt) {
     Ftl::lex_options.optimize = opt.opt_level > 0, Ftl::lex_options.optimize_size = opt.opt_level == 2, Ftl::lex_options.hardened = l.hardened;
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::native_object = opt.native_object;
+    Ftl::native_shared = opt.native_shared;
+    Ftl::native_fns = opt.native_shared ? Ftl::native_shared_fns : 0x10000;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::glibc_bridge = l.glibc_bridge;
@@ -3998,9 +4004,38 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 if (f->extern_c && n.contains("::")) n.remove_prefix(n.rfind("::") + 2);
                 return n == name;
             });
+            if (it == prog.funcs.end() && any_of(prog.globals, [&](const Var* g) {
+                    return g->exported && !g->own_name && !g->undefined && !g->tls && interner().name(g->name) == name;
+                }))
+                continue;
             if (it == prog.funcs.end()) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
-            prog.host_names[*it][2] = interner().intern(name) + 1;
+            if (opt.native_shared) prog.native_exports.push_back({*it, interner().intern(name)});
+            else prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
+        }
+    // As cc does: every C function and variable that is not static, unless -Wl,--export names those to have.
+    auto visible = [&](const void* e) {
+        auto it = prog.visibility.find(e);
+        return it == prog.visibility.end() ? !opt.hide_symbols : it->second == 2;
+    };
+    if (!opt.exports.empty())
+        for (Var* g : prog.globals) g->exported = g->exported && contains(opt.exports, String(interner().name(g->name)));
+    if (opt.native_shared && opt.exports.empty())
+        for (Var* g : prog.globals) {
+            StringView n = interner().name(g->name);
+            g->exported = g->exported && !g->own_name && !g->undefined && !g->weak_undef && !g->tls && !g->lazy_guard && visible(g)
+                && !(cxx && g->is_const) && !n.empty() && !n.starts_with("__ftl_") && n.find_first_of(":.<>() ") == StringView::npos;
+        }
+    if (opt.native_shared && opt.exports.empty())
+        for (Func* f : prog.funcs) {
+            if (!f->body || f->runtime || f == prog.main || f->dispatcher || f->fp_thunk || f->cls || f->declared_inline
+                || (f->attrs & (Ftl::FnAttr::Internal)) || !f->loc.line || (cxx && !f->extern_c && f->c_linkage != 1) || !visible(f))
+                continue;
+            StringView n = interner().name(f->name);
+            if (f->extern_c && n.contains("::")) n.remove_prefix(n.rfind("::") + 2);
+            if (n.starts_with("__ftl_")) continue;
+            prog.native_exports.push_back({f, interner().intern(n)});
+            if (!contains(prog.roots, f)) prog.roots.push_back(f);
         }
 #if FTLC_CUDA
     if (!prog.main && !opt.assembly && !opt.reactor && !Cuda::device()) {
@@ -4134,7 +4169,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     co.symbols = opt.assembly;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
-    co.pie = opt.link.pie && !opt.link.glibc_bridge;
+    co.pie = (opt.link.pie && !opt.link.glibc_bridge) || opt.native_shared;
     Backend::Executable exe(co);
     bool inline_notes = opt.opt_level > 0 && warn_on(Warn::Perf);
     if (inline_notes) IR::collect_inline_notes(true);

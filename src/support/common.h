@@ -270,7 +270,12 @@ inline bool signed_wrap = false;
 inline bool int_conversion_off = false;
 inline bool implicit_decl_off = false;
 inline bool native_object = false;
-inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200000;
+// A shared library has its function pointer slots in its own text. Until lower_shared_addresses, a pointer to one is a
+// number no address can be: native_fns is then not canonical.
+inline bool native_shared = false;
+inline i64 native_fns = 0x10000;
+inline constexpr i64 native_shared_fns = 0x46544C4300000000, native_fns_size = 0x1F0000;
+inline constexpr i64 first_fn = 16, native_fns_end = 0x10000 + native_fns_size;
 [[nodiscard]] inline i64 fn_pointer(i64 n) { return native_object ? native_fns + 8 * n : n; }
 [[nodiscard]] inline i64 fn_number(i64 p) { return !native_object ? p : p % 8 ? -1 : (p - native_fns) / 8; }
 [[nodiscard]] inline bool raw_function_pointers() { return native_object; }
