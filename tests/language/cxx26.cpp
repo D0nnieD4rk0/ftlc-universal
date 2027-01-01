@@ -86,8 +86,44 @@ constexpr int conditional(int n) {
     else return -v;
 }
 
+
+// Concrete aliases inside an alias template are computed, not kept as patterns.
+template <class... T> struct List {};
+template <class M, class R> struct Command {};
+template <class L> struct Sorted;
+template <class... T> struct Sorted<List<T...>> { using type = List<T...>; };
+template <class A, class B> struct Joined;
+template <class... A, class... B> struct Joined<List<A...>, List<B...>> { using type = List<A..., B...>; };
+template <class A> using Twice = typename Sorted<typename Joined<A, A>::type>::type;
+template <class M> using Message = Command<M, Twice<List<char>>>;
+template <class M> int message_size(const Message<M>&) { return sizeof(M); }
+
+// Redeclaring a function whose deduced return type is a class, next to a template.
+template <class T> struct Tagged;
+template <class T> int parts(const Tagged<T>&);
+struct Untagged { int a; };
+auto parts(const Untagged& p) { return std::make_tuple(p.a, std::string("x")); }
+auto parts(const Untagged& p);
+
+template <class F> auto call(F f) { return f(2); }
+struct Defaults {
+    int m = 5;
+    int direct = call([&](auto b) { return m + b; });
+    int nested = [this] { return call([&](auto b) { return m * b; }); }();
+};
+
+struct Tuple {
+    int a, b;
+    template <int I> int get() const { return I ? b : a; }
+    operator int() const { return a; }
+};
+template <> struct std::tuple_size<Tuple> : std::integral_constant<int, 2> {};
+template <int I> struct std::tuple_element<I, Tuple> { using type = int; };
+
 int main() {
     CHECK(app::value() == 14);
+    Defaults defaults;
+    CHECK(defaults.direct == 7 && defaults.nested == 10);
 
     Derived d{ToText{}, 3};
     CHECK(d.s == "base" && d.k == 3);
@@ -112,6 +148,25 @@ int main() {
     case 2: CHECK(extra == 7); break;
     default: return __LINE__;
     }
+
+    switch (auto [a, b] = Tuple{3, 7}) {
+    case 3: CHECK(a == 3 && b == 7); break;
+    default: return __LINE__;
+    }
+
+    CHECK(message_size(Message<int>{}) == 4);
+    CHECK(std::get<0>(parts(Untagged{6})) == 6);
+
+    std::smatch posix;
+    std::string word = "abcd";
+    CHECK(std::regex_search(word, posix, std::regex("ab|abcd", std::regex::extended)) && posix.length() == 4);
+    CHECK(std::regex_match("aab", std::regex("\\(a\\)\\1b", std::regex::basic)));
+    CHECK(std::regex_search("read", std::regex("write\nread", std::regex::egrep)));
+    CHECK(std::regex_match("a\tb", std::regex("a\\tb", std::regex::awk)));
+    CHECK(std::regex_search(L"\u4e2dbb", std::wregex(L"\u4e2db{2}$", std::regex::extended)));
+    bool rejected = false;
+    try { std::regex bad("a(", std::regex::extended); } catch (const std::regex_error&) { rejected = true; }
+    CHECK(rejected);
 
     std::wsmatch m;
     std::wstring text = L"caf\u00e9 \u4e2d\u6587-\u4e2d\u6587";

@@ -91,7 +91,9 @@ does not support gives one error (the few noted below throw at run time instead)
 - `std::formatter` for `std::vector<bool>::reference` needs `<format>`.
 - `std::streampos` is a `long`.
 - No C++98 binders (`bind1st`, `mem_fun` ...) or `<strstream>`.
-- `std::regex` and `std::wregex` are ECMAScript only: a POSIX grammar compiles and throws `std::regex_error` at run time.
+- A `std::wregex` with a POSIX grammar throws `std::regex_error` if the pattern has a back reference or more than
+  about 60 distinct non-ASCII characters.
+- `getifaddrs` fails with `ENOSYS` in a standalone Linux program; with `--native-object` it is the system's.
 - Locales: only `"C"`, `"POSIX"`, `"C.UTF-8"` and `""`. `std::locale` with another name throws `std::runtime_error`
   at run time; `setlocale` returns null.
 - Wide-character functions (`iswalpha`, `towupper` ...) know only ASCII.

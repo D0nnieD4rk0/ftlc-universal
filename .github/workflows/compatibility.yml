@@ -137,9 +137,13 @@ jobs:
           for opt in O0 O3; do
             build/stage2 -std=c++26 "-$opt" tests/language/cxx26.cpp -o "$out/cxx26-$opt"
             "$out/cxx26-$opt"
+            for order in "units_a.cpp units_b.cpp" "units_b.cpp units_a.cpp"; do
+              (cd tests/language && ../../build/stage2 -std=c++26 "-$opt" $order -o "../../$out/units-$opt")
+              "$out/units-$opt"
+            done
             build/stage2 -std=gnu23 "-$opt" tests/language/linux_api.c -o "$out/linux_api-$opt"
             "$out/linux_api-$opt"
-            for source in tests/language/linux_api.c tests/native_object/resolver.c; do
+            for source in tests/language/linux_api.c tests/native_object/resolver.c tests/native_object/signals.c; do
               build/stage2 --native-object -std=gnu23 "-$opt" "$source" -o "$out/native.o"
               cc -no-pie "$out/native.o" -o "$out/native"
               "$out/native"
