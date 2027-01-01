@@ -28,6 +28,19 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
     for (u16 k = Text; k <= Bss; ++k) symbols.push_back({0, STT_SECTION, 0, k, 0, 0});
     // LLD calculates TPOFF32 from a TLS symbol.
     symbols[Tdata] = {name(".Lftlc_tls"), STT_TLS, 0, Tdata, 0, 0};
+    if (img.debug || img.symbols) {
+        Vec<const IR::Function*> fns;
+        for (const IR::Function* f : m.funcs)
+            if (f->text_pos >= 0) fns.push_back(f);
+        sort(fns, [](const IR::Function* a, const IR::Function* b) { return a->text_pos < b->text_pos; });
+        for (usize i = 0; i < fns.size(); ++i) {
+            String label;
+            append_shown_name(label, fns[i]->name);
+            const u64 at = u64(fns[i]->text_pos), end = i + 1 < fns.size() ? u64(fns[i + 1]->text_pos) : u64(img.code_size);
+            symbols.push_back({name(label), ELF64_ST_INFO(STB_LOCAL, STT_FUNC), 0, Text, at, end - at});
+        }
+    }
+    const u32 first_global = u32(symbols.size());
     if (!native_shared) symbols.push_back({name("main"), ELF64_ST_INFO(STB_GLOBAL, STT_FUNC), 0, Text, 0, 0});
 
     for (const auto& [fn, label] : m.host_exports) {
@@ -228,7 +241,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             sh[k].sh_link = Symbols, sh[k].sh_info = k - 2, sh[k].sh_entsize = sizeof(Elf64_Rela);
     }
     section(Symbols, ".symtab", SHT_SYMTAB, 0, 8, symbols.data(), symbols.size()*sizeof(Elf64_Sym));
-    sh[Symbols].sh_link = Names; sh[Symbols].sh_info = Bss + 1; sh[Symbols].sh_entsize = sizeof(Elf64_Sym);
+    sh[Symbols].sh_link = Names; sh[Symbols].sh_info = first_global; sh[Symbols].sh_entsize = sizeof(Elf64_Sym);
     section(Stack, ".note.GNU-stack", SHT_PROGBITS, 0, 1, nullptr, 0);
     section(Names, ".strtab", SHT_STRTAB, 0, 1, nullptr, 0);
     sh[Names].sh_size = names.size();

@@ -947,7 +947,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                     && !static_cast<TemplateDef*>(e->p)->plain && !interner().name(name).starts_with("operator"))) {
         TemplateDef* td = static_cast<TemplateDef*>(e->p);
         for (Func* f = indexed(td->plain) ? nullptr : td->plain; f; f = f->next_overload)
-            if (same_signature(f->ty, ty) && !cv_differs(f)) {
+            if (same_redecl_signature(f) && !cv_differs(f)) {
 #if FTLC_CUDA
                 if (decl_internal_ && f->runtime && !in_runtime()) return declared_anew();
 #endif

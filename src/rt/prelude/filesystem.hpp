@@ -98,7 +98,7 @@ class path {
       __s = __narrow(w.data(), w.size());
     }
   }
-  template <class It, class C = typename iterator_traits<It>::value_type,
+  template <class It, class C = typename iterator_traits<conditional_t<is_same_v<It, path>, void, It>>::value_type,
             class = typename iterator_traits<It>::iterator_category>
   requires(!is_pointer_v<It> && (is_same_v<C, char> || __ftl_wide_char<C>))
   path(It it, format = auto_format) {

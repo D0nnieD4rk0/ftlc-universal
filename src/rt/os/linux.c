@@ -791,6 +791,33 @@ int prctl(int option, ...) {
   va_end(ap);
   return __ftl_sysret(__builtin_syscall(__FTL_NR_prctl, option, (long)a2, (long)a3, (long)a4, (long)a5));
 }
+struct statx;
+int statx(int dir, const char* path, int flags, unsigned mask, struct statx* out) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_ARCH(332, 291), dir, (long)path, flags, mask, (long)out));
+}
+long ptrace(int request, ...) {
+  va_list ap;
+  va_start(ap, request);
+  int pid = va_arg(ap, int);
+  long addr = va_arg(ap, long), data = va_arg(ap, long), word = 0;
+  va_end(ap);
+  int peek = request >= 1 && request <= 3;
+  long r = __ftl_sysret(__builtin_syscall(__FTL_NR_ARCH(101, 117), request, pid, addr, peek ? (long)&word : data));
+  if (!peek || r < 0) return r;
+  errno = 0;
+  return word;
+}
+int __ftl_libc_backtrace(void**, int);
+char** __ftl_libc_backtrace_symbols(void* const*, int);
+void __ftl_libc_backtrace_symbols_fd(void* const*, int, int);
+int backtrace(void** buf, int n) { return __builtin_ftl_native_object() ? __ftl_libc_backtrace(buf, n) : 0; }
+char** backtrace_symbols(void* const* buf, int n) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_backtrace_symbols(buf, n);
+  return (char**)calloc(1, sizeof(char*));
+}
+void backtrace_symbols_fd(void* const* buf, int n, int fd) {
+  if (__builtin_ftl_native_object()) __ftl_libc_backtrace_symbols_fd(buf, n, fd);
+}
 #endif
 int sigaltstack(const struct stack_t* ss, struct stack_t* old) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_sigaltstack, (long)ss, (long)old)); }
 int personality(unsigned long persona) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_personality, (long)persona)); }
@@ -859,6 +886,28 @@ typedef __u32 __be32;
 typedef __u64 __le64;
 typedef __u64 __be64;
 struct sockaddr_nl { sa_family_t nl_family; unsigned short nl_pad; __u32 nl_pid, nl_groups; };
+struct statx_timestamp { __s64 tv_sec; __u32 tv_nsec; __s32 __reserved; };
+struct statx {
+  __u32 stx_mask, stx_blksize;
+  __u64 stx_attributes;
+  __u32 stx_nlink, stx_uid, stx_gid;
+  __u16 stx_mode, __spare0[1];
+  __u64 stx_ino, stx_size, stx_blocks, stx_attributes_mask;
+  struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+  __u32 stx_rdev_major, stx_rdev_minor, stx_dev_major, stx_dev_minor;
+  __u64 stx_mnt_id;
+  __u32 stx_dio_mem_align, stx_dio_offset_align;
+  __u64 stx_subvol;
+  __u32 stx_atomic_write_unit_min, stx_atomic_write_unit_max, stx_atomic_write_segments_max, stx_dio_read_offset_align;
+  __u64 __spare3[9];
+};
+struct sock_filter { __u16 code; __u8 jt, jf; __u32 k; };
+struct sock_fprog { unsigned short len; struct sock_filter* filter; };
+struct seccomp_data { int nr; __u32 arch; __u64 instruction_pointer, args[6]; };
+struct seccomp_notif_sizes { __u16 seccomp_notif, seccomp_notif_resp, seccomp_data; };
+struct seccomp_notif { __u64 id; __u32 pid, flags; struct seccomp_data data; };
+struct seccomp_notif_resp { __u64 id; __s64 val; __s32 error; __u32 flags; };
+struct seccomp_notif_addfd { __u64 id; __u32 flags, srcfd, newfd, newfd_flags; };
 struct sockaddr_alg { __u16 salg_family; __u8 salg_type[14]; __u32 salg_feat, salg_mask; __u8 salg_name[64]; };
 struct sockaddr_alg_new { __u16 salg_family; __u8 salg_type[14]; __u32 salg_feat, salg_mask; __u8 salg_name[]; };
 struct af_alg_iv { __u32 ivlen; __u8 iv[]; };
@@ -1108,7 +1157,7 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
     // the host or another library.
     unsigned long set[4], was[4] = {0, 0, 0, 0};
     if (act) {
-      set[0] = (unsigned long)act->sa_handler;
+      set[0] = act->sa_handler == SIG_IGN ? 1 : (unsigned long)act->sa_handler;
       set[1] = (unsigned long)(unsigned)act->sa_flags | 0x04000000UL;
       set[2] = (act->sa_flags & 0x04000000) && act->sa_restorer ? (unsigned long)act->sa_restorer : (unsigned long)__ftl_sig_tramp(1);
       set[3] = act->sa_mask.__bits[0];
@@ -1120,7 +1169,7 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
     }
     if (old) {
       memset(old, 0, sizeof *old);
-      old->sa_handler = (__sighandler_t)was[0];
+      old->sa_handler = was[0] == 1 ? SIG_IGN : (__sighandler_t)was[0];
       old->sa_flags = (int)was[1];
       old->sa_restorer = (void (*)(void))was[2];
       old->sa_mask.__bits[0] = was[3];

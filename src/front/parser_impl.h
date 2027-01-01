@@ -300,6 +300,7 @@ class LazyStringMap {
 };
 struct TemplateDef : TemplateDecl {
     Vec<u32> also_at;
+    bool has_twin = false;
 #if !FTLC_CUDA
     usize view_unit = 0;
     bool view_ok = false;
@@ -422,6 +423,9 @@ struct Entry {
     i64 value;
     u32 ns = 0;
     u32 seq = 0;
+#if !FTLC_CUDA
+    u32 read = 0;
+#endif
 
     static constexpr i64 c_const_typedef = 2;
     Entry() = default;
@@ -886,6 +890,9 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool final_pending_ = false;
     bool memptr_cv_taken_ = false;
     bool ref_cond_decl_ = false;
+    Var* cond_binding_ = nullptr;
+    bool cond_switch_ = false;
+    Expr* switch_value(Expr* c, SrcLoc loc);
     bool sb_inner_ = false;
     bool pick_only_ = false;
     bool in_support_ = false;
@@ -1290,9 +1297,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool grows_instance(TemplateDef* td, const Vec<TArg>& args);
     static bool contains_type(Type* t, Type* sub, int depth);
     Type* instantiate_alias(TemplateDef* td, Vec<TArg> args);
-#if FTLC_CUDA
     Type* expand_alias(TemplateDef* td, Vec<TArg> args);
-#endif
     usize names_itself(const TemplateDef* td) const;
     Type* alias_type();
     bool simple_tokens(usize from, bool in_targs, bool groups = false) const;
@@ -1736,6 +1741,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     static bool type_trait_name(StringView base);
     bool trait_value(StringView base, ListRef<Type*> ts);
     Expr* gnu_type_trait(StringView name, SrcLoc loc);
+    Expr* binding_size(SrcLoc loc);
+    i64 binding_count(Type* t, SrcLoc loc);
 #if FTLC_CUDA
     const TemplateDef* pattern_of_ = nullptr;
     Type* value_param_type(u32 sym);
@@ -1822,6 +1829,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     TemplateDef* alias_ctad_target(TemplateDef* td, Type** pattern);
     Type* instantiate_partial(TemplateDef* td, const Vec<TArg>& args, const String& key, Type* t = nullptr);
     bool lib_instance_waits(const TemplateDef* td, const Vec<TArg>& args) const;
+    bool waits_for_class(const Type* t) const;
 #if FTLC_CUDA
     bool waits_for_argument(const Type* t) const;
     Vec<Type*> waiting_insts_;
@@ -2264,6 +2272,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<u8> concept_sym_;
     bool is_concept_sym(u32 s) const { return s < concept_sym_.size() && concept_sym_[s]; }
     UnorderedMap<String, u8> concept_cache_;
+    Vec<String> unit_concepts_;
     void add_concept(u32 sym, ConceptDef* cd);
     ConceptDef* concept_named(u32 sym, usize k) const;
     int closure_concept(const TemplateDef* td, const Vec<TArg>& args);
@@ -3824,6 +3833,17 @@ class Parser : TokenCursor, ParseState, SoftState {
         return !td->view_ok && unit_sees(pos_);
 #endif
     }
+#if !FTLC_CUDA
+    bool partial_hidden(const TemplateDef* ps) const;
+    bool entry_unread(u32 sym, const Entry& e) const;
+    u32 reading_unit() const;
+    bool instantiating() const { return class_inst_depth_ || (fn_ && fn_->inst_depth); }
+    mutable bool any_reads_ = false;
+    bool other_units_name(u32 sym, const Entry& e) const;
+    UnorderedMap<u32, Pair<usize, usize>> ns_opened_;
+    bool own_partial_of_other_unit(const TemplateDef* ps) const;
+    bool repeats_partial(TemplateDef* ps, const TemplateDef* td) const;
+#endif
 #if FTLC_CUDA
 #else
     bool fn_name_hidden(u32 sym, const Entry& x) const;
@@ -7148,7 +7168,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k = InitKind::List);
     Expr* no_explicit_ctor(Expr* c, Type* cls, SrcLoc loc);
     void no_explicit_default(Type* cls, SrcLoc loc);
-    Expr* condition_or_decl(Stmt* s, bool decl_only = false);
+    Expr* condition_or_decl(Stmt* s, bool decl_only = false, bool is_switch = false);
     bool declares_condition() const;
     UnorderedMap<u32, Func*> array_helpers_;
 };

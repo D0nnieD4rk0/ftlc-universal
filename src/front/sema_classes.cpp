@@ -10845,7 +10845,13 @@ Expr* Parser::defaulted_compare(ExprKind op, Expr* l, Expr* r, SrcLoc loc) {
     return comma(pre, default_cmp_end(res, copies, loc));
 }
 bool Parser::is_variant(Type* t) {
+#if !FTLC_CUDA
+    if (!t || !lib_tmpl(t, "variant")) return false;
+    complete_lazy(t);
+    return true;
+#else
     return t && lib_tmpl(t, "variant");
+#endif
 }
 
 Type* Parser::variant_base(Type* t) {
@@ -11008,6 +11014,9 @@ Expr* Parser::field_init(const Field& f, Type* cls) {
     u32 sv_depth = field_init_depth_;
     FieldInitAt sv_at = exchange(field_init_at_, {&f, f.init_pos, initializer_end(f.init_pos)});
     push_scope();
+#if !FTLC_CUDA
+    if (this_var_ && this_var_->is_temp) declare(S_this, EntryKind::Var, this_var_, 0, {});
+#endif
     field_init_depth_ = depth();
     Expr* e = initializer();
     if (!is(Tok::Comma)) expect(Tok::Semi);

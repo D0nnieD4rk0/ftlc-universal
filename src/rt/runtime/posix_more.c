@@ -553,6 +553,66 @@ static char* __ftl_re_posix(const char* p, int cf, int* err) {
   *q = 0;
   return o;
 }
+// std::regex's POSIX grammars. kind: 1 extended, 2 awk escapes, 4 a newline separates alternatives.
+// Returns 0 or a std::regex_constants error code plus one.
+static int __ftl_rx_awk_escape(const char** pp, const char* end) {
+  const char* p = *pp;
+  int c = (unsigned char)*p++;
+  const char *from = "abfnrtv\"/\\", *to = "\a\b\f\n\r\t\v\"/\\", *at = strchr(from, c);
+  if (c >= '0' && c <= '7') {
+    c -= '0';
+    for (int i = 0; i < 2 && p < end && *p >= '0' && *p <= '7'; i++) c = c * 8 + *p++ - '0';
+  } else if (at && c) c = (unsigned char)to[at - from];
+  else return -1;
+  *pp = p;
+  return c & 255;
+}
+int __ftl_rx_compile_posix(const char* pat, long len, int kind, int flags, void** out, int* ng) {
+  const char *p = pat, *end = pat + len, *special = kind & 1 ? ".[]\\()*+?{}|^$" : ".[]\\*^$(){}";
+  if (memchr(pat, 0, len)) return 3;
+  char *t = (char*)malloc(len * 2 + 1), *q = t;
+  int bracket = 0, e = 0;
+  while (p < end) {
+    int c = (unsigned char)*p++;
+    if (c == '\\' && (!bracket || kind & 2)) {
+      if (p == end) { free(t); return 3; }
+      if (strchr(special, *p) && !(bracket && *p == '\\')) c = (unsigned char)*p++;
+      else if (kind & 2) c = __ftl_rx_awk_escape(&p, end);
+      else if (!(kind & 1) && *p >= '1' && *p <= '9') c = (unsigned char)*p++;
+      else c = -1;
+      if (c <= 0) { free(t); return 3; }
+      if (!bracket && (kind & 2 ? strchr(special, c) != 0 : 1)) *q++ = '\\';
+      *q++ = (char)c;
+    } else if (bracket) {
+      if (c == '[' && p < end && (*p == ':' || *p == '.' || *p == '=')) {
+        int k = *p;
+        *q++ = (char)c, *q++ = *p++;
+        while (p < end && !(*p == k && p + 1 < end && p[1] == ']')) *q++ = *p++;
+        if (p < end) *q++ = *p++, *q++ = *p++;
+      } else {
+        bracket = c != ']';
+        *q++ = (char)c;
+      }
+    } else if (c == '\n' && kind & 4) {
+      if (!(kind & 1)) *q++ = '\\';
+      *q++ = '|';
+    } else {
+      *q++ = (char)c;
+      if (c == '[') {
+        bracket = 1;
+        if (p < end && *p == '^') *q++ = *p++;
+        if (p < end && *p == ']') *q++ = *p++;
+      }
+    }
+  }
+  *q = 0;
+  char* js = __ftl_re_posix(t, (kind & 1) | (flags & 1 ? 2 : 0), &e);
+  free(t);
+  if (!js) return e - 2;
+  e = __ftl_rx_compile(js, (long)strlen(js), (flags & 9) | 4, out, ng);
+  free(js);
+  return e;
+}
 int regcomp(regex_t* re, const char* pat, int cf) {
   int err = 0, ng = 0;
   char* t = __ftl_re_posix(pat, cf, &err);

@@ -2272,7 +2272,7 @@ bool Parser::user_formatter(Type* t, Type* ch) {
         return !partial_hidden(ps) && match_partial(td, ps, {{t, 0}, {ch, 0}}, out);
     });
 #else
-        if (match_partial(td, ps, {{t, 0}, {ch, 0}}, out)) return true;
+        if (!partial_hidden(ps) && match_partial(td, ps, {{t, 0}, {ch, 0}}, out)) return true;
     }
     return false;
 #endif
@@ -3480,6 +3480,9 @@ Expr* Parser::visit_call(bool adl, SrcLoc loc) {
 
 Expr* Parser::finish_visit(Type* rt, Vec<Expr*>& args, bool adl, u32 sym, SrcLoc loc) {
     if (adl && adl_adds_own(sym, args)) return nullptr;
+#if !FTLC_CUDA
+    for (usize i = 1; i < args.size(); ++i) complete_lazy(unref(args[i]->ty));
+#endif
     for (usize i = 1; i < args.size(); ++i)
         if (Type* b = variant_base(args[i]->ty)) {
             bool xv = !lvalue_like(args[i]) || args[i]->xvalue;
@@ -4479,6 +4482,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     if (cxx() && peek(1).kind == Tok::LParen
         && (name.starts_with("__is_") || name.starts_with("__has_") || name == "__builtin_is_implicit_lifetime"))
         if (Expr* tr = gnu_type_trait(name, loc)) return trait_in_context_ = false, tr;
+    if (cxx() && name == "__builtin_structured_binding_size" && peek(1).kind == Tok::LParen) return binding_size(loc);
     if (cxx() && peek(1).kind == Tok::LParen
         && (name == "__builtin_is_corresponding_member" || name == "__builtin_is_pointer_interconvertible_with_class"))
         return member_pointer_trait(name, loc);
