@@ -1157,7 +1157,7 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
     // the host or another library.
     unsigned long set[4], was[4] = {0, 0, 0, 0};
     if (act) {
-      set[0] = (unsigned long)act->sa_handler;
+      set[0] = act->sa_handler == SIG_IGN ? 1 : (unsigned long)act->sa_handler;
       set[1] = (unsigned long)(unsigned)act->sa_flags | 0x04000000UL;
       set[2] = (act->sa_flags & 0x04000000) && act->sa_restorer ? (unsigned long)act->sa_restorer : (unsigned long)__ftl_sig_tramp(1);
       set[3] = act->sa_mask.__bits[0];
@@ -1169,7 +1169,7 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
     }
     if (old) {
       memset(old, 0, sizeof *old);
-      old->sa_handler = (__sighandler_t)was[0];
+      old->sa_handler = was[0] == 1 ? SIG_IGN : (__sighandler_t)was[0];
       old->sa_flags = (int)was[1];
       old->sa_restorer = (void (*)(void))was[2];
       old->sa_mask.__bits[0] = was[3];

@@ -1654,6 +1654,11 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm, bool u
              "LANDLOCK_ACCESS_NET_CONNECT_TCP (1ULL << 1)\nLANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)\n"
              "LANDLOCK_SCOPE_SIGNAL (1ULL << 1)\n");
 #if defined(FTL_OS_LINUX)
+    if (included("features.h") || included("sys/cdefs.h")) {
+        text(lex_options.cxx ? "__BEGIN_DECLS extern \"C\" {\n__END_DECLS }\n" : "__BEGIN_DECLS\n__END_DECLS\n");
+        text("__THROW\n__THROWNL\n__wur\n");
+        fn("__nonnull(params)\n__NTH(fct) fct\n");
+    }
     if (included("sys/prctl.h") || (uapi && included("linux/prctl.h")))
         text("PR_CAPBSET_DROP 24\nPR_CAPBSET_READ 23\nPR_CAP_AMBIENT 47\nPR_CAP_AMBIENT_CLEAR_ALL 4\n"
              "PR_CAP_AMBIENT_IS_SET 1\nPR_CAP_AMBIENT_LOWER 3\nPR_CAP_AMBIENT_RAISE 2\n"

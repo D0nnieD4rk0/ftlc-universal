@@ -658,8 +658,17 @@ struct ifaddrs {
   union { struct sockaddr *ifa_broadaddr, *ifa_dstaddr, *ifa_ifu; };
   void* ifa_data;
 };
-int getifaddrs(struct ifaddrs** out) { *out = 0; errno = 38; return -1; }
-void freeifaddrs(struct ifaddrs* a) { (void)a; }
+int __ftl_libc_getifaddrs(struct ifaddrs**);
+void __ftl_libc_freeifaddrs(struct ifaddrs*);
+int getifaddrs(struct ifaddrs** out) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_getifaddrs(out);
+  *out = 0;
+  errno = 38;
+  return -1;
+}
+void freeifaddrs(struct ifaddrs* a) {
+  if (__builtin_ftl_native_object()) __ftl_libc_freeifaddrs(a);
+}
 struct ifmap { unsigned long mem_start, mem_end; unsigned short base_addr; unsigned char irq, dma, port; };
 struct ifreq {
   union { char ifr_name[16]; };
