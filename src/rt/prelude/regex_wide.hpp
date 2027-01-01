@@ -179,12 +179,7 @@ struct __ftl_rx_wide {
     __n = regex(__ftl_rx_spread(pat).__out, f);
   }
 };
-template <class C> auto __ftl_rx_char(C c) { return __ftl_np_wide_regex(c); }
-template <class C> struct __ftl_rx_np {
-  __ftl_rx_np() { __ftl_rx_char(C()); }
-};
 template <class C, class Tr> requires(!is_same_v<C, char>) class basic_regex<C, Tr> : public __ftl_rx_wide {
-  [[no_unique_address]] __ftl_rx_np<C> __np;
  public:
   using value_type = C;
   using traits_type = Tr;

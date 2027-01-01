@@ -17,7 +17,6 @@ namespace Unsupported {
 inline constexpr UnsupportedFeature decimal{"C23 decimal floating point (_Decimal32/64/128)", false},
     ibm128{"IBM double-double (__ibm128)", false},
     annex_k{"Annex K (the bounds-checking *_s functions)", false},
-    wide_regex{"wide-character regular expressions (std::wregex)", true},
     tzdb{"a time-zone database (time zones other than UTC)", false},
     money{"the money facets (moneypunct, money_get, money_put, get_money, put_money)", true},
     amx{"AMX tile intrinsics", true}, keylocker{"Key Locker intrinsics", true},

@@ -20,11 +20,8 @@ const UnsupportedFeature* unsupported_name(StringView n) {
     };
     constexpr Entry exact[] = {{"_Decimal32", &decimal}, {"_Decimal64", &decimal}, {"_Decimal128", &decimal},
         {"_Decimal64x", &decimal}, {"DEC_EVAL_METHOD", &decimal}, {"__ibm128", &ibm128}, {"rsize_t", &annex_k},
-        {"errno_t", &annex_k}, {"RSIZE_MAX", &annex_k}, {"constraint_handler_t", &annex_k}, {"wregex", &wide_regex},
-        {"__ftl_np_wide_regex", &wide_regex}, {"wsmatch", &wide_regex}, {"wcmatch", &wide_regex},
-        {"wssub_match", &wide_regex}, {"wcsub_match", &wide_regex}, {"wsregex_iterator", &wide_regex},
-        {"wcregex_iterator", &wide_regex}, {"wsregex_token_iterator", &wide_regex},
-        {"wcregex_token_iterator", &wide_regex}, {"ctype_byname", &named_locales}, {"codecvt_byname", &named_locales},
+        {"errno_t", &annex_k}, {"RSIZE_MAX", &annex_k}, {"constraint_handler_t", &annex_k},
+        {"ctype_byname", &named_locales}, {"codecvt_byname", &named_locales},
         {"numpunct_byname", &named_locales}, {"collate_byname", &named_locales}, {"moneypunct_byname", &money},
         {"time_get_byname", &named_locales}, {"time_put_byname", &named_locales}, {"messages_byname", &named_locales},
         {"moneypunct", &money}, {"money_get", &money}, {"money_put", &money}, {"money_base", &money},
