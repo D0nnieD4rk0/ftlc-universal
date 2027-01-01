@@ -1208,8 +1208,10 @@ __thread long __ftl_alloca_top;
 __thread long __ftl_alloca_cap;
 long __ftl_alloca_mark(void) { return __ftl_alloca_top; }
 void __ftl_alloca_release(long m) { __ftl_alloca_top = m; }
+void __ftl_thread_used(void);
 void* __ftl_alloca(unsigned long n, unsigned long align) {
   if (!__ftl_alloca_base) {
+    if (__builtin_ftl_native_object()) __ftl_thread_used();
     long b = -1;
 #if defined(__wasm__)
     long first = 8L << 20;

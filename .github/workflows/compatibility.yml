@@ -278,6 +278,15 @@ jobs:
             "${qemu[@]}" "$out/exports-host"
             test "$(nm -D --defined-only "$out/libexports.so" | awk '{print $NF}' | sort | tr '\n' ' ')" = \
               "api_fn descriptor external_inline other plain_fn pub real same_data shown where writable zeroed "
+            shared host_stdio host_stdio.c
+            shared host_signals host_signals.c
+            shared host_exit host_thread_exit.cpp -std=c++23
+            for lib in host_stdio host_signals; do
+              cc -O1 -DHOST "$fixtures/$lib.c" -L"$out" "-l$lib" -Wl,-rpath,'$ORIGIN' -o "$out/$lib-host"
+              "${qemu[@]}" "$out/$lib-host"
+            done
+            g++ -O1 -DHOST -pthread "$fixtures/host_thread_exit.cpp" -ldl -o "$out/exit-host"
+            "${qemu[@]}" "$out/exit-host" "$out/libhost_exit.so"
             for run in first again; do
               FTLC_NOCACHE= FTLC_CACHE_DIR="$PWD/$out/cache" "${qemu[@]}" "$ftlc" --cache --native-object -shared \
                 -march=x86-64 "-$opt" "$fixtures/shared_lib.c" -o "$out/$run.o"

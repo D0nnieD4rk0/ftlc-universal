@@ -1103,6 +1103,30 @@ int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
   void (*prev_a)(int, siginfo_t*, void*) = (void (*)(int, siginfo_t*, void*))__ftl_sig_infos[sig];
   int prev_flags = __ftl_sig_flags[sig];
   unsigned long kernel[4] = {0, 0, 0, 0};
+  if (__builtin_ftl_native_object()) {
+    // The kernel holds the caller's own function, so what it gives back is right whoever installed it: this module,
+    // the host or another library.
+    unsigned long set[4], was[4] = {0, 0, 0, 0};
+    if (act) {
+      set[0] = (unsigned long)act->sa_handler;
+      set[1] = (unsigned long)(unsigned)act->sa_flags | 0x04000000UL;
+      set[2] = (act->sa_flags & 0x04000000) && act->sa_restorer ? (unsigned long)act->sa_restorer : (unsigned long)__ftl_sig_tramp(1);
+      set[3] = act->sa_mask.__bits[0];
+    }
+    long r = __builtin_syscall(__FTL_NR_rt_sigaction, sig, act ? (long)set : 0L, old ? (long)was : 0L, 8);
+    if (r < 0) {
+      errno = (int)-r;
+      return -1;
+    }
+    if (old) {
+      memset(old, 0, sizeof *old);
+      old->sa_handler = (__sighandler_t)was[0];
+      old->sa_flags = (int)was[1];
+      old->sa_restorer = (void (*)(void))was[2];
+      old->sa_mask.__bits[0] = was[3];
+    }
+    return 0;
+  }
   if (act) {
     __sighandler_t h = act->sa_handler;
     if ((act->sa_flags & 4) && h != SIG_DFL && h != SIG_IGN) {

@@ -262,7 +262,9 @@ long __ftl_sig_set(int sig, __sighandler_t h, int flags, unsigned long mask, uns
 __sighandler_t __ftl_sig_seen(int sig, unsigned long kernel, __sighandler_t installed) {
   return kernel == 0 ? SIG_DFL : kernel == 1 ? SIG_IGN : installed;
 }
+__sighandler_t __ftl_native_signal(int sig, __sighandler_t h);
 __sighandler_t signal(int sig, __sighandler_t h) {
+  if (__builtin_ftl_native_object()) return __ftl_native_signal(sig, h);
   __sighandler_t prev = sig >= 1 && sig <= 64 ? __ftl_sig_handlers[sig] : SIG_ERR;
   unsigned long old;
   long r = __ftl_sig_set(sig, h, 0x10000000, 0, &old, 0, 0);

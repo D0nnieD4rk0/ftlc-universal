@@ -35,6 +35,23 @@ void __ftl_visitor_gone(void) {
   for (int k = 0; k < 2; k++)
     if (__ftl_big_cache[k]) __builtin_syscall(__FTL_NR_munmap, (long)(__ftl_big_cache[k] - 16), __ftl_big_size(__ftl_big_cache[k]) + 16);
 }
+// A native object's host makes threads of its own. Each one that leaves something to clean up here says so, and the
+// host runs the cleanup as it ends. It also keeps this module loaded until then, so dlclose cannot unmap the code.
+// The main thread's destructors run from exit.
+static __thread char __ftl_host_thread;
+static char __ftl_in_module;
+int __ftl_libc___cxa_thread_atexit_impl(void (*f)(void*), void* arg, void* in_module);
+static void __ftl_host_thread_end(void* arg) {
+  __ftl_visitor_gone();
+  __ftl_alloca_base = 0, __ftl_alloca_top = 0;
+  free(__ftl_cap_stack);
+  __ftl_cap_stack = 0, __ftl_cap_room = 0;
+}
+void __ftl_thread_used(void) {
+  if (__ftl_host_thread || __ftl_self_thread) return;
+  __ftl_host_thread = 1;
+  if (__ftl_gettid() != getpid()) __ftl_libc___cxa_thread_atexit_impl(__ftl_host_thread_end, 0, &__ftl_in_module);
+}
 void __ftl_glibc_bridge_enter(void);
 #if defined(__APPLE__) || defined(__ftl_windows__)
 static __thread struct __ftl_thread __ftl_visitor;

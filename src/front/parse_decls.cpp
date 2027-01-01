@@ -8801,6 +8801,7 @@ Expr* Parser::register_static_dtor(Var* g, Expr* c, SrcLoc loc) {
     if (g->tls) {
         guard->tls = true;
         tls_objs_.push_back({g, guard});
+        if (native_object) c = comma(c, rt_call("__ftl_thread_used", {}, loc));
     }
     return c;
 }

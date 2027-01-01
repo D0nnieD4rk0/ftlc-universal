@@ -25,7 +25,7 @@ int __ftl_getc(void) {
       return -1;
     }
     if (__ftl_ifile) return __ftl_frefill();
-    if (__ftl_olen && __ftl_stdout_is_tty()) __ftl_flush();
+    if ((__ftl_olen || __builtin_ftl_native_shared()) && __ftl_stdout_is_tty()) __ftl_flush();
     else if (__ftl_osynced) __ftl_flush_synced();
     char last = __ftl_ilen ? __ftl_ibuf[__ftl_ilen - 1] : 0;
     long r;
@@ -1051,7 +1051,13 @@ void __ftl_out_begin(void);
 void __ftl_out_end(void);
 int puts(const char* s) {
   unsigned long n = strlen(s);
-  if (__builtin_ftl_threads_used() && __ftl_threaded) {
+  if (__builtin_ftl_native_shared() && !(__builtin_ftl_written(__ftl_cap) && __ftl_cap)) {
+    __FTL_OSB(0);
+    __ftl_out_begin();
+    __ftl_put_str(s, (long)n);
+    __ftl_put_char('\n');
+    __ftl_out_end();
+  } else if (__builtin_ftl_threads_used() && __ftl_threaded) {
     if (__builtin_ftl_written(__ftl_cap) && __ftl_cap) {
       __ftl_put_str(s, (long)n);
       __ftl_put_char('\n');
@@ -1070,8 +1076,10 @@ int puts(const char* s) {
 }
 
 __thread char* __ftl_pending_free;
+void __ftl_thread_used(void);
 void __ftl_free_later(char* p) {
   char* q = __ftl_pending_free;
+  if (__builtin_ftl_native_object() && p && !q) __ftl_thread_used();
   __ftl_pending_free = p;
   if (q) free(q);
 }

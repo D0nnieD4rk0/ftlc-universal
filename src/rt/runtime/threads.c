@@ -338,9 +338,11 @@ int pthread_key_delete(pthread_key_t k) {
   __FTL_XCHG4(&__ftl_key_used[n], 0);
   return 0;
 }
+void __ftl_thread_used(void);
 int pthread_setspecific(pthread_key_t k, const void* v) {
   unsigned n = k & 1023;
   if (!k || __ftl_key_cur[n] != k) return 22;
+  if (__builtin_ftl_native_object() && v) __ftl_thread_used();
   __ftl_key_vals[n] = (void*)v;
   __ftl_key_of[n] = k;
   return 0;

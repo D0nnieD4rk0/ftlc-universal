@@ -1139,7 +1139,9 @@ inline void __ftl_exit_notes_go() {
     delete n;
   }
 }
+extern "C" void __ftl_thread_used();
 inline void __ftl_exit_note_add(condition_variable* cv, void* arg, void (*fn)(void*)) {
+  if (__builtin_ftl_native_object()) __ftl_thread_used();
   __ftl_exit_notes = new __ftl_exit_note{cv, arg, __ftl_exit_notes, fn};
   __ftl_exit_notes_run = &__ftl_exit_notes_go;
 }

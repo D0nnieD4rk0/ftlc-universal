@@ -246,7 +246,7 @@ struct __ftl_string __ftl_vformat_str(const char* f, char* ap) {
   return t;
 }
 int vprintf(const char* f, va_list ap) {
-  if (!__ftl_cap && !__ftl_threaded && !__ftl_fmt_direct) {
+  if (!__ftl_cap && !__ftl_threaded && !__ftl_fmt_direct && !__builtin_ftl_native_shared()) {
     __FTL_OSB(0);
     long base = __ftl_oflushed + __ftl_olen;
     __ftl_fmt_base = base;
@@ -472,7 +472,15 @@ long __ftl_fd_write(FILE* fp, const char* p, long n) {
   return off;
 }
 int fputc(int c, FILE* fp);
+void __ftl_out_begin(void);
+void __ftl_out_end(void);
 int __ftl_fd_write_nl(FILE* fp, const char* s, long n) {
+  if (__builtin_ftl_native_shared() && fp == (FILE*)2) {
+    __ftl_out_begin();
+    int ok = __ftl_fd_write(fp, s, n) == n && fputc('\n', fp) >= 0;
+    __ftl_out_end();
+    return ok;
+  }
   if (!__ftl_threaded) return __ftl_fd_write(fp, s, n) == n && fputc('\n', fp) >= 0;
   char b[256], *p = n < 256 ? b : (char*)malloc((unsigned long)n + 1);
   if (!p) return 0;
@@ -560,7 +568,7 @@ int dprintf(int fd, const char* f, ...) {
 __attribute__((noinline)) int __ftl_fprint_s(FILE* fp, const char* s, int nl) {
   if (!s) s = "(null)";
   long n = (long)strlen(s);
-  if (nl && __builtin_ftl_threads_used() && __ftl_threaded) return __ftl_fd_write_nl(fp, s, n) ? (int)n + 1 : -1;
+  if (nl && ((__builtin_ftl_threads_used() && __ftl_threaded) || __builtin_ftl_native_shared())) return __ftl_fd_write_nl(fp, s, n) ? (int)n + 1 : -1;
   if (__ftl_fd_write(fp, s, n) < n) return -1;
   if (nl && fputc('\n', fp) < 0) return -1;
   return (int)n + nl;

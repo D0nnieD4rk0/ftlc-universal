@@ -4220,6 +4220,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
 #endif
     if (nullary("__builtin_ftl_cxx26")) return int_lit(lex_options.cxx26 ? 1 : 0, bool_type, loc);
     if (nullary("__builtin_ftl_native_object")) return int_lit(native_object, int_type, loc);
+    if (nullary("__builtin_ftl_native_shared")) return int_lit(native_shared, int_type, loc);
     if (name == "__builtin_ftl_callback" && peek(1).kind == Tok::LParen) {
         auto a = call_args();
         Expr* f = a.size() == 1 ? decay(rvalue(a[0])) : nullptr;

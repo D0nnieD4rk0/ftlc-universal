@@ -10523,7 +10523,9 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
                 var_ref(static_seq_, loc), binary(ExprKind::Add, var_ref(static_seq_, loc), int_lit(1, long_type), loc)
             )
         );
-        s->body = expr_stmt(comma(seq, assign(var_ref(guard, loc), var_ref(static_seq_, loc))), loc);
+        Expr* built = comma(seq, assign(var_ref(guard, loc), var_ref(static_seq_, loc)));
+        if (native_object && observable_dtor) built = comma(built, rt_call("__ftl_thread_used", {}, loc));
+        s->body = expr_stmt(built, loc);
     } else {
         Stmt* claim = mk_stmt(StmtKind::If, loc);
         claim->expr = rt_call(HookId::rt_guard_acquire, {addr_of(var_ref(guard, loc))}, loc);

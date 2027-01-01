@@ -30,7 +30,7 @@ void __ftl_mutex_lock(int* m);
 void __ftl_mutex_unlock(int* m);
 extern __thread int __ftl_out_held;
 #define __FTL_OUT_LOCKED(raw)                                     \
-  if (__builtin_ftl_threads_used() && __ftl_threaded && !__ftl_out_held) { \
+  if (__builtin_ftl_threads_used() && !__builtin_ftl_native_shared() && __ftl_threaded && !__ftl_out_held) { \
     __ftl_mutex_lock(&__ftl_out_mu);                              \
     raw();                                                        \
     __ftl_mutex_unlock(&__ftl_out_mu);                            \
@@ -78,7 +78,22 @@ long __ftl_write_fd(long fd, const char* p, long n) {
 }
 int __ftl_std_err;
 const char* __ftl_obase = __ftl_obuf;
+extern FILE* __ftl_libc_stdout;
+unsigned long __ftl_libc_fwrite(const void* p, unsigned long sz, unsigned long n, FILE* fp);
+int __ftl_libc_fflush(FILE* fp);
+void __ftl_libc_flockfile(FILE* fp);
+void __ftl_libc_funlockfile(FILE* fp);
+// A native object keeps no stdout of its own. The host's stream orders, buffers and locks what goes there.
+static void __ftl_host_put(const char* s, long n) {
+  long w = (long)__ftl_libc_fwrite(s, 1, (unsigned long)n, __ftl_libc_stdout);
+  __ftl_oflushed += w;
+  if (w < n) __ftl_std_err |= 2;
+}
 void __ftl_flush_raw(void) {
+  if (__builtin_ftl_native_shared()) {
+    if (__ftl_libc_fflush(__ftl_libc_stdout)) __ftl_std_err |= 2;
+    return;
+  }
   long off = 0;
   while (off < __ftl_olen) {
     long r = __builtin_syscall(__FTL_NR_write, 1, (long)(__ftl_obase + off), __ftl_olen - off);
@@ -108,9 +123,10 @@ static void __ftl_flush_synced_raw(void) {
   __ftl_olen = rest;
 }
 void __ftl_flush_synced(void) { __FTL_OUT_LOCKED(__ftl_flush_synced_raw) }
-int __ftl_sync_eager(void) { return __ftl_threaded || __ftl_stdout_is_tty(); }
+int __ftl_sync_eager(void) { return __builtin_ftl_native_shared() || __ftl_threaded || __ftl_stdout_is_tty(); }
 int __ftl_ofile = -1;
 int __ftl_endl_lazy(void) {
+  if (__builtin_ftl_native_shared()) return 0;
   if (__ftl_ofile < 0) __ftl_ofile = __builtin_syscall(__FTL_NR_lseek, 1, 0, 1) >= 0;
   return __ftl_ofile;
 }
@@ -295,10 +311,12 @@ __attribute__((noinline)) void __ftl_sink_put(const char* s, long n) {
   }
   __ftl_sink_p = p + k, __ftl_sink_room -= k, __ftl_sink_n += n;
 }
+void __ftl_thread_used(void);
 void __ftl_cap_begin(struct __ftl_string* s) {
   int d = __ftl_cap_depth++;
   if (d == __ftl_cap_room) {
     __ftl_cap_room = d ? d * 2 : 16;
+    if (__builtin_ftl_native_object()) __ftl_thread_used();
     __ftl_cap_stack = (struct __ftl_string**)realloc(__ftl_cap_stack, sizeof(void*) * (unsigned long)__ftl_cap_room);
   }
   __ftl_cap_stack[d] = __ftl_cap;
@@ -322,12 +340,20 @@ void __ftl_put_shared(const char* s, long n) {
   __ftl_mutex_unlock(&__ftl_out_mu);
 }
 __attribute__((noinline)) void __ftl_out_begin(void) {
+  if (__builtin_ftl_native_shared()) {
+    __ftl_libc_flockfile(__ftl_libc_stdout);
+    return;
+  }
   if (__builtin_ftl_threads_used() && __ftl_threaded) {
     if (__ftl_out_held++) return;
     __ftl_mutex_lock(&__ftl_out_mu);
   }
 }
 __attribute__((noinline)) void __ftl_out_end(void) {
+  if (__builtin_ftl_native_shared()) {
+    __ftl_libc_funlockfile(__ftl_libc_stdout);
+    return;
+  }
   if (__builtin_ftl_threads_used() && __ftl_threaded) {
     if (--__ftl_out_held) return;
     if (__ftl_obuf_mode && __ftl_olen && __ftl_obuf_line(__ftl_obuf, __ftl_olen)) __ftl_flush_raw();
@@ -345,6 +371,11 @@ void __ftl_put_char(int c) {
     return;
   }
   __FTL_OSB(0);
+  if (__builtin_ftl_native_shared()) {
+    char b = (char)c;
+    __ftl_host_put(&b, 1);
+    return;
+  }
   if (__builtin_ftl_threads_used() && __ftl_threaded) {
     char b = (char)c;
     __ftl_put_shared(&b, 1);
@@ -361,6 +392,10 @@ __attribute__((noinline)) void __ftl_put_str(const char* s, long n) {
     return;
   }
   __FTL_OSB(0);
+  if (__builtin_ftl_native_shared()) {
+    __ftl_host_put(s, n);
+    return;
+  }
   if (__builtin_ftl_threads_used() && __ftl_threaded) {
     __ftl_put_shared(s, n);
     return;
@@ -379,6 +414,10 @@ __attribute__((noinline)) void __ftl_put_str(const char* s, long n) {
   if (__ftl_obuf_mode && __ftl_obuf_line(s, n)) __ftl_flush();
 }
 void __ftl_put_buf(const char* s, long n) {
+  if (__builtin_ftl_native_shared()) {
+    __ftl_host_put(s, n);
+    return;
+  }
   if (n > __FTL_OBUF_SIZE - __ftl_olen) {
     __ftl_flush_raw();
     if (n > __FTL_OBUF_SIZE) {
@@ -431,7 +470,7 @@ static void __ftl_put_dec(unsigned long u, int neg) {
   int i = __ftl_fmt_u64(b, u);
   if (neg) b[--i] = '-';
   if (!__ftl_cap) __FTL_OSB(0);
-  if (!__ftl_cap && !__ftl_threaded && !__ftl_obuf_mode && __ftl_olen <= __FTL_OBUF_SIZE - 24) {
+  if (!__builtin_ftl_native_shared() && !__ftl_cap && !__ftl_threaded && !__ftl_obuf_mode && __ftl_olen <= __FTL_OBUF_SIZE - 24) {
     memcpy(__ftl_obuf + __ftl_olen, b + i, 24);
     __ftl_olen += 24 - i;
     return;

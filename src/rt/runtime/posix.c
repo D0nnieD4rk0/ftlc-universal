@@ -204,7 +204,13 @@ static int __ftl_wflush_of(FILE* fp) {
   return fd >= 3 && fd < __FTL_STREAMS && __ftl_files[fd].used && __ftl_files[fd].wn ? __ftl_wflush(fd, &__ftl_files[fd]) : 0;
 }
 static int __ftl_is_sin(FILE* fp) { return fp == (FILE*)1 && !__ftl_isrc && !__ftl_ifile; }
+long __ftl_libc_ftell(FILE* fp);
 long ftell(FILE* fp) {
+  if (__builtin_ftl_native_shared() && fp == (FILE*)2) {
+    long p = __ftl_libc_ftell(__ftl_libc_stdout);
+    if (p < 0) errno = 29;
+    return p;
+  }
   if (fp != (FILE*)2 && __ftl_wflush_of(fp)) return -1;
   struct __ftl_stream* r = __ftl_rf(fp);
   if (r && !__ftl_noseek(r) && r->kown == 1) {
@@ -319,8 +325,10 @@ int remove(const char* path) {
   if (r == -21) r = __builtin_syscall(__FTL_NR_unlinkat, -100L, (long)path, 0x200);
   return (int)__ftl_sysret(r);
 }
+int __ftl_libc_setvbuf(FILE* fp, char* buf, int mode, unsigned long size);
 int setvbuf(FILE* fp, char* buf, int mode, unsigned long size) {
   if (mode < 0 || mode > 2) return -1;
+  if (__builtin_ftl_native_shared() && fileno(fp) == 1) return __ftl_libc_setvbuf(__ftl_libc_stdout, buf, mode, size) ? -1 : 0;
   if (fileno(fp) == 1) {
     __ftl_flush();
     __ftl_obuf_mode = mode;
@@ -1475,6 +1483,16 @@ __attribute__((noinline)) void __ftl_sig_dispatch(int sig, void* info, void* uc)
   errno = saved;
 }
 int sigaction(int sig, const struct sigaction* act, struct sigaction* old);
+__sighandler_t __ftl_native_signal(int sig, __sighandler_t h) {
+  struct sigaction act = {0}, old = {0};
+  act.sa_handler = h;
+  act.sa_flags = 0x10000000;
+  if (h == SIG_ERR || sigaction(sig, &act, &old)) {
+    errno = 22;
+    return SIG_ERR;
+  }
+  return old.sa_handler;
+}
 int pause(void);
 int kill(int pid, int sig) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_kill, pid, sig)); }
 int killpg(int pgrp, int sig) { return pgrp < 0 ? (errno = 22, -1) : kill(-pgrp, sig); }
