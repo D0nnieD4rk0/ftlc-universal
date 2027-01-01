@@ -848,6 +848,7 @@ struct Program {
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
     UnorderedSet<const Func*> by_address;
     Vec<Pair<Func*, u32>> native_exports;
+    Vec<Pair<Var*, u32>> native_aliases;
     UnorderedMap<const void*, u8> visibility;
     Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
     Vec<Pair<Func*, Func*>> callbacks;

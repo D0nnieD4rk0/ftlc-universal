@@ -1033,11 +1033,13 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
     static const u32 sym_tu_end = interner().intern("__ftl_tu_end");
 #endif
     auto enter_regions = [&](usize i) {
-        if ((region.fn || region.isa) && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end)
+        if ((region.fn || region.isa || region.visibility) && t[i].kind == Tok::Ident && t[i].sym == sym_tu_end)
             region = {};
         for (; region_next < lx.pragma_targets.size() && lx.pragma_targets[region_next].first <= i; ++region_next) {
             StringView s = lx.pragma_targets[region_next].second;
             region.isa = 0;
+            region.visibility = !s.empty() && s[0] <= 2 ? u8(s[0]) : 0;
+            if (region.visibility) s.remove_prefix(1);
             region.fn = s.empty() ? 0 : target_attrs(s, region.isa);
         }
         auto access_label = [&]() {
@@ -1045,7 +1047,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             return w > from + 1 && t[w - 1].kind == Tok::Colon && t[w - 2].kind == Tok::Ident
                 && (t[w - 2].sym == S_public || t[w - 2].sym == S_private || t[w - 2].sym == S_protected);
         };
-        if ((!region.fn && !region.isa) || (w > from && t[w - 1].kind != Tok::Semi && t[w - 1].kind != Tok::LBrace
+        if ((!region.fn && !region.isa && !region.visibility) || (w > from && t[w - 1].kind != Tok::Semi && t[w - 1].kind != Tok::LBrace
                            && t[w - 1].kind != Tok::RBrace && !(t[w - 1].kind == Tok::Gt && after_template_header())
                            && !access_label()))
             return;
@@ -1077,7 +1079,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
         usize stop = t.size();
         if (!lx.pragma_targets.empty()) [[unlikely]] {
             enter_regions(i);
-            stop = region.fn || region.isa ? i + 1
+            stop = region.fn || region.isa || region.visibility ? i + 1
                 : region_next < lx.pragma_targets.size() ? min<usize>(stop, lx.pragma_targets[region_next].first)
                                                           : stop;
         }

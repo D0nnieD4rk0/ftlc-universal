@@ -1,4 +1,5 @@
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,10 @@ int check(void) {
   int n = 0; for (char **e = environ; *e; e++) n += !strncmp(*e, "FTLC_ENV_", 9); if (n != 100) bad |= 16;
   if (sysconf(_SC_PAGESIZE) != 4096 || getauxval(AT_PAGESZ) != 4096) bad |= 32;
   if (system("test \"$FTLC_ENV_H7\" = two")) bad |= 64;
+  int *(*host_errno)(void) = (int *(*)(void))dlsym(RTLD_DEFAULT, "__errno_location");
+  long (*host_strtol)(const char *, char **, int) = (long (*)(const char *, char **, int))dlsym(RTLD_DEFAULT, "strtol");
+  errno = ENOENT; if (*host_errno() != ENOENT) bad |= 128;
+  errno = 0; host_strtol("99999999999999999999999", 0, 10); if (errno != ERANGE) bad |= 256;
   return bad;
 }
 #ifdef PROG

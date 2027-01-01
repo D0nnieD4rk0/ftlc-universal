@@ -114,7 +114,8 @@ inline StringView attr_plain_name(StringView m) {
     return m.size() > 4 && m.starts_with("__") && m.ends_with("__") ? m.substr(2, m.size() - 4) : m;
 }
 inline bool is_target_pragma(StringView w) {
-    return w == "target" || w == "push_options" || w == "pop_options" || w == "reset_options";
+    return w == "target" || w == "push_options" || w == "pop_options" || w == "reset_options"
+        || (native_shared && w == "visibility");
 }
 inline bool is_assign_or_incdec(Tok t) { return t == Tok::Assign || (t >= Tok::PlusPlus && t <= Tok::ShrEq); }
 inline bool in_ranges(const Vec<Pair<usize, usize>>& rs, usize p) {
@@ -248,7 +249,7 @@ struct LexResult {
     };
     Vec<AttrRec> attrs;
     Vec<String> attr_texts;
-    Vec<Pair<u32, String>> pragma_targets;
+    Vec<Pair<u32, String>> pragma_targets;   // after a first byte of 1 (hidden) or 2 (default) for the visibility
     struct HostAttr {
         u32 at = 0;
         u32 names[3] = {};

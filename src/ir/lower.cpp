@@ -410,6 +410,7 @@ class Lowerer {
             gl.zero = g->crelocs().empty()
                 && (!g->has_init || std::all_of(gl.data.begin(), gl.data.end(), [](u8 b) { return b == 0; }));
             gl.tls = g->tls, gl.exported = g->exported;
+            if (gl.exported) gl.labels.push_back(gl.name.substr(gl.name.rfind(':') + 1));
 #if FTLC_CUDA
             const bool device_const = Cuda::on() && cuda_global(prog, g, gl);
 #endif
@@ -438,6 +439,10 @@ class Lowerer {
                 );
                 if (!r.target) mod.string_used[r.string_index] = true;
             }
+        }
+        for (auto [v, label] : prog.native_aliases) {
+            Global& g = mod.globals[v->id];
+            g.exported = true, g.labels.push_back(String(interner().name(label)));
         }
         if (!prog.section_vars.empty()) place_sections(sh, bounds);
         LoweredRefs top;
@@ -570,6 +575,7 @@ class Lowerer {
         mod.gnu_vectors = prog.gnu_vectors;
         if (opts.reached)
             for (const LowerShared::NodeInfo& n : sh.node) opts.reached->insert(n.f);
+        if (native_object) lower_host_errno(mod);
         if (native_shared) lower_shared_addresses(mod);
         return std::move(mod);
     }

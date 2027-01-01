@@ -3993,6 +3993,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
+    const Vec<Pair<Func*, u32>> function_aliases = std::exchange(prog.native_exports, {});
     if (Ftl::target_has_host_names || opt.native_object)
         for (const String& name : opt.exports) {
             if (opt.native_object && name == "main") continue;
@@ -4008,12 +4009,27 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                     return g->exported && !g->own_name && !g->undefined && !g->tls && interner().name(g->name) == name;
                 }))
                 continue;
+            if (auto al = find_if(function_aliases, [&](const auto& f) { return interner().name(f.second) == name; });
+                it == prog.funcs.end() && al != function_aliases.end()) {
+                Func* t = al->first;
+                while (t->link) t = t->link;
+                if (!t->body) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
+                prog.native_exports.push_back({t, interner().intern(name)});
+                if (!contains(prog.roots, t)) prog.roots.push_back(t);
+                continue;
+            }
+            if (any_of(prog.native_aliases, [&](const auto& v) { return interner().name(v.second) == name; })) continue;
             if (it == prog.funcs.end()) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
             if (opt.native_shared) prog.native_exports.push_back({*it, interner().intern(name)});
             else prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
         }
     // As cc does: every C function and variable that is not static, unless -Wl,--export names those to have.
+    auto exported_name = [](const auto* e) {
+        StringView n = interner().name(e->name);
+        return n.contains("::") ? n.substr(n.rfind("::") + 2) : n;
+    };
+    StringSet labels;
     auto visible = [&](const void* e) {
         auto it = prog.visibility.find(e);
         return it == prog.visibility.end() ? !opt.hide_symbols : it->second == 2;
@@ -4022,21 +4038,30 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         for (Var* g : prog.globals) g->exported = g->exported && contains(opt.exports, String(interner().name(g->name)));
     if (opt.native_shared && opt.exports.empty())
         for (Var* g : prog.globals) {
-            StringView n = interner().name(g->name);
+            StringView n = exported_name(g);
             g->exported = g->exported && !g->own_name && !g->undefined && !g->weak_undef && !g->tls && !g->lazy_guard && visible(g)
-                && !(cxx && g->is_const) && !n.empty() && !n.starts_with("__ftl_") && n.find_first_of(":.<>() ") == StringView::npos;
+                && !n.empty() && !n.starts_with("__ftl_") && n.find_first_of(":.<>() ") == StringView::npos;
         }
-    if (opt.native_shared && opt.exports.empty())
-        for (Func* f : prog.funcs) {
-            if (!f->body || f->runtime || f == prog.main || f->dispatcher || f->fp_thunk || f->cls || f->declared_inline
-                || (f->attrs & (Ftl::FnAttr::Internal)) || !f->loc.line || (cxx && !f->extern_c && f->c_linkage != 1) || !visible(f))
-                continue;
-            StringView n = interner().name(f->name);
-            if (f->extern_c && n.contains("::")) n.remove_prefix(n.rfind("::") + 2);
-            if (n.starts_with("__ftl_")) continue;
-            prog.native_exports.push_back({f, interner().intern(n)});
-            if (!contains(prog.roots, f)) prog.roots.push_back(f);
-        }
+    erase_if(prog.native_aliases, [&](const auto& a) {
+        return opt.exports.empty() ? opt.hide_symbols : !contains(opt.exports, String(interner().name(a.second)));
+    });
+    for (auto& [v, label] : prog.native_aliases)
+        while (v->alias) v = v->alias;
+    auto export_function = [&](Func* f, StringView n, bool named) {
+        Func* t = f;
+        while (t->link) t = t->link;   // an alias
+        if (!t->body || t->runtime || t == prog.main || t->dispatcher || t->fp_thunk || f->cls
+            || (f->declared_inline && (cxx || !f->c_ext_unit()))
+            || (!named && ((f->attrs & Ftl::FnAttr::Internal) || !visible(f))) || !f->loc.line || (cxx && !f->extern_c && f->c_linkage != 1))
+            return;
+        if (n.starts_with("__ftl_") || !labels.insert(String(n)).second) return;
+        prog.native_exports.push_back({t, interner().intern(n)});
+        if (!contains(prog.roots, t)) prog.roots.push_back(t);
+    };
+    if (opt.native_shared && opt.exports.empty()) {
+        for (Func* f : prog.funcs) export_function(f, exported_name(f), false);
+        for (auto [f, n] : function_aliases) export_function(f, interner().name(n), true);
+    }
 #if FTLC_CUDA
     if (!prog.main && !opt.assembly && !opt.reactor && !Cuda::device()) {
 #else

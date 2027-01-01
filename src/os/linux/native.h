@@ -83,8 +83,9 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
     UnorderedMap<StringView, u32> exported;
     for (usize i = 0; i < live.size(); ++i)
         if (live[i] && m.globals[i].exported) {
-            named[i] = {exported[m.globals[i].name] = u32(symbols.size()), 0};
-            symbols.push_back({name(m.globals[i].name), ELF64_ST_INFO(STB_GLOBAL, 1), 0, u16(globals[i].symbol),
+            named[i] = {exported[m.globals[i].labels[0]] = u32(symbols.size()), 0};
+            for (const String& label : m.globals[i].labels)
+                symbols.push_back({name(label), ELF64_ST_INFO(STB_GLOBAL, 1), 0, u16(globals[i].symbol),
                                u64(globals[i].offset), m.globals[i].size});
         }
     for (usize i = 0; i < live.size(); ++i) {

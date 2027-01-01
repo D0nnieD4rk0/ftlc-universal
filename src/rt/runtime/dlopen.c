@@ -237,6 +237,7 @@ void* __ftl_libc_dlopen(const char*, int);
 void* __ftl_libc_dlsym(void*, const char*);
 int __ftl_libc_dlclose(void*);
 char* __ftl_libc_dlerror(void);
+int __ftl_libc_dladdr(const void*, void*);
 void* __ftl_glibc_bridge_open(const char* file, int mode); void* __ftl_glibc_bridge_sym(void* handle, const char* name);
 int __ftl_glibc_bridge_close(void* handle); char* __ftl_glibc_bridge_error(void);
 int __ftl_glibc_bridge_addr(const void* addr, void* info);
@@ -267,6 +268,11 @@ char* dlerror(void) {
 #endif
 }
 int dladdr(const void* addr, Dl_info* info) {
+  if (__builtin_ftl_native_object()) {
+    const char* p = (const char*)addr;
+    if ((unsigned long)p - 0x10000 < 0x1f0000 && *(const unsigned char*)p == 0xe9) p += 5 + *(const int*)(p + 1);
+    return __ftl_libc_dladdr(p, info);
+  }
   if (__builtin_ftl_glibc_bridge()) return __ftl_glibc_bridge_addr(addr, info);
   return 0;
 }

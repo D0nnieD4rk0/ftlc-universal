@@ -946,6 +946,7 @@ struct Global {
     bool lazy_guard = false;
     bool readonly = false;
     bool imported = false, exported = false;
+    Vec<String> labels;   // what a shared library exports it as
 #if FTLC_CUDA
     bool external = false;
     bool last = false;

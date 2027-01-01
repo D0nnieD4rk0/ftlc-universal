@@ -32,6 +32,8 @@ struct LowerOptions {
 // Entry points for the host and calls to its functions.
 // --native-object -shared: gives the function pointers and thread-locals of m addresses found when it is loaded.
 void lower_shared_addresses(Module& m);
+// --native-object: errno is the host's.
+void lower_host_errno(Module& m);
 void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const Func*),
                      const Vec<Pair<Func*, Func*>>& undefined);
 

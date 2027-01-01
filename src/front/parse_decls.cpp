@@ -7573,6 +7573,12 @@ void Parser::top_level() {
             if (cxx() && !in_runtime())
                 f->constexpr_kind = max<u8>(f->constexpr_kind, ds.is_consteval ? 3 : ds.is_constexpr ? 2 : 1);
             declaration_attrs(f, ds.from);
+            if (native_shared && !in_runtime() && !ds.is_static && depth() == 0)
+                if (auto a = attrs_in(ds.from, pos_); a.alias && a.visibility != 1) prog_.native_exports.push_back({f, decl_name});
+                else if (u32 label = lx_.asm_labels.empty() ? 0 : asm_label(decl_name, dloc)) {
+                    prog_.native_exports.push_back({f, label});
+                    prog_.visibility[f] = 1;
+                }
             bool weak_here = weak_in_unit(f);
             if (spec_pending_) {
                 spec_pending_ = false;
@@ -9008,6 +9014,12 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
                   n, tn);
         if (is(Tok::Assign)) fatal(loc, "'{}' defined both normally and as an alias", n);
         void* target = te->p;
+        if (native_shared && !ds.is_static && var_attrs_->visibility != 1) {
+            Var* t = static_cast<Var*>(target);
+            prog_.native_aliases.push_back({t, name});
+            t->referenced = t->addr_taken = t->written = true;
+            t->const_init = t->ro_image = false;
+        }
         if (const Entry* own = lookup(name); own && own->kind == EntryKind::Var && own->depth == 0) {
             if (own->p == target) return;
             if (Var* ov = static_cast<Var*>(own->p); !ov->has_init && !ov->alias && ov->global
@@ -9064,7 +9076,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
         g->tls = ds.is_tls;
         g->is_const = cxx() ? decl_const(ty, ds) : c_const;
         g->own_name = !in_runtime() && (decl_internal_ || (cur_ns_ && !user_extern_c_));
-        g->exported = native_shared && !in_runtime();
+        g->exported = native_shared && !in_runtime() && !(g->is_const && cxx() && !ds.is_extern);
         g->data().assign(ty->size, 0);
         declare(name, EntryKind::Var, g, 0, loc);
         prog_.globals.push_back(g);

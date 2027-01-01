@@ -134,17 +134,20 @@ static void finish_tokens(
         return u32(std::upper_bound(pf->out_at.begin(), pf->out_at.end(), at) - pf->out_at.begin() - 1);
     };
     Vec<String> target_stack;
-    String target_now;
+    String target_now, target_filed;
+    Vec<u8> visibility_stack;
     usize target_seen = w;
     auto target_pragma = [&](StringView word, StringView args) {
         usize out_size = spill ? w + res.size() : w;
-        for (usize k = target_seen; k < out_size && (!target_now.empty() || !target_stack.empty()); ++k) {
+        for (usize k = target_seen; k < out_size && (!target_now.empty() || !target_stack.empty() || !visibility_stack.empty()); ++k) {
             const Token& x = k < w ? toks[k] : res[k - w];
-            if (x.kind == Tok::Ident && x.sym == sym_tu_end) target_now.clear(), target_stack.clear();
+            if (x.kind == Tok::Ident && x.sym == sym_tu_end) target_now.clear(), target_stack.clear(), target_filed.clear(), visibility_stack.clear();
         }
         target_seen = out_size;
-        String was = target_now;
-        if (word == "push_options") target_stack.push_back(target_now);
+        if (word == "visibility") {
+            if (args.contains("push")) visibility_stack.push_back(args.contains("hidden") || args.contains("internal") ? 1 : 2);
+            else if (args.contains("pop") && !visibility_stack.empty()) visibility_stack.pop_back();
+        } else if (word == "push_options") target_stack.push_back(target_now);
         else if (word == "pop_options" && !target_stack.empty()) target_now = target_stack.back(), target_stack.pop_back();
         else if (word == "reset_options") target_now.clear();
         for (usize q = args.find('"'); word == "target" && q != StringView::npos; q = args.find('"', q + 1)) {
@@ -155,10 +158,12 @@ static void finish_tokens(
                 target_now += (target_now.empty() ? "" : ",") + item;
             q = e;
         }
-        if (target_now == was) return;
+        String now = visibility_stack.empty() ? target_now : String(1, char(visibility_stack.back())) + target_now;
+        if (now == target_filed) return;
+        target_filed = now;
         u32 at = u32(spill ? w + res.size() : w);
-        if (!out.pragma_targets.empty() && out.pragma_targets.back().first == at) out.pragma_targets.back().second = target_now;
-        else out.pragma_targets.push_back({at, target_now});
+        if (!out.pragma_targets.empty() && out.pragma_targets.back().first == at) out.pragma_targets.back().second = now;
+        else out.pragma_targets.push_back({at, now});
     };
     auto last = [&]() -> Token* {
         if (spill && !res.empty()) return &res.back();

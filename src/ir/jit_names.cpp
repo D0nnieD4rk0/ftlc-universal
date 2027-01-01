@@ -369,6 +369,26 @@ void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const
     if (native_object) lower_native_names(prog, names, undefined);
 }
 
+void lower_host_errno(Module& m) {
+    const i64 own = find_if(m.globals, [](const Global& g) { return g.tls && g.name == "errno"; }) - m.globals.begin();
+    Function* h = nullptr;
+    for (Function* f : m.funcs)
+        for (Block* b : f->blocks)
+            for (Inst* i : b->insts) {
+                if (i->op != Op::GlobalAddr || i->imm != own) continue;
+                if (!h) {
+                    h = arena().make<Function>();
+                    h->name = "__errno_location";
+                    h->undefined = true, h->ret_ty = ptr_ty;
+                    h->attrs |= FnAttr::Const | FnAttr::NoInline;
+                    m.host_imports[h] = {"", h->name};
+                }
+                i->op = Op::Call, i->imm = 0, i->callee = h;
+                touch(i);
+            }
+    if (h) m.global_uses_ready = false;
+}
+
 void lower_shared_addresses(Module& m) {
     const i64 end = native_fns + fn_pointer(first_fn + i64(m.fn_entries.size())) - fn_pointer(0);
     auto slot = [&](i64 v) { return v >= native_fns && v < end; };
@@ -392,7 +412,7 @@ void lower_shared_addresses(Module& m) {
         if (m.globals[k].exported) {
             address_of[i64(k)] = i64(m.globals.size());
             Global a;
-            a.name = m.globals[k].name, a.size = 8, a.zero = false, a.imported = true;
+            a.name = m.globals[k].labels[0], a.size = 8, a.zero = false, a.imported = true;
             a.data.assign(8, 0);
             m.globals.push_back(std::move(a));
         }
